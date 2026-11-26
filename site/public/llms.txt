@@ -151,7 +151,8 @@ blob([
   { sphere: [0.09, 1.56, 0.25], radius: 0.05, subtract: true, smooth: 0.02 }, // carve an eye socket
 ], { smooth: 0.09 })   // how softly shapes melt together, metres; `detail` sets the grid size (default size/80)
 ```
-- One blob is one mesh with one material. Use separate meshes for parts that move or need another colour (eyes, clothes).
+- Colours: give shapes a `color` and set the material's colour to white (`{ color: '#ffffff' }`); each region keeps its colour and the edges blend softly where shapes meet (`colorBlend` sets the edge width in metres; default is crisp, like clothing seams). Shirt, trousers, skin, a fox's white muzzle and dark socks can all live in one blob, and one skin.
+- Use separate parts for things that need a different finish (glossy eyes, metal buckles) or move on their own.
 
 **surfaceLine**: draw onto a surface. Door seams, panel gaps, window trims, racing stripes, piping, stitching.
 ```ts
@@ -269,7 +270,7 @@ How the automatic weights work: every part is a bone running from its pivot to i
 - `skins: { body: { shape, material, bones: ['hips', 'spine', …], smooth } }`: `bones` is a list of part names (default: all parts). Leave rigid add-ons (shoes, eyes, hats) out of it.
 - Several skins are fine, e.g. a body and a separate tail or hair, each with its own `bones`. Sink one into the other where they meet, so the seam stays hidden when they bend.
 - Animals (four legs, tails): legs hang straight down from the body, apart from each other; a tail is a chain of 3–4 hinged parts (each a child of the one before, about x to lift and y (`'turn'`) to wag), covered by one skin. The A-pose rule becomes: limbs must not touch each other or the body except where they join it.
-- A skin has one material. Markings (a white muzzle, a chest patch, dark socks) are rigid `blob` parts on the bone they belong to, sunk slightly into the skin so the edges hide.
+- Markings and clothing (a white muzzle, a chest patch, socks, a shirt and trousers): colour the skin's blob shapes (see blob colours above) with a white material, so they bend with the skin. Use rigid parts only for things with a different finish (eyes, buttons).
 - Blob positions in a part's shape are relative to that part's pivot, so subtract the pivot when you reuse model-frame coordinates: `const rel = (p: Vec3, pivot: Vec3): Vec3 => [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]]`.
 - Skins bend on the CPU each frame: keep each skin under about 20k vertices (`blob` detail 0.01–0.015 for a 1.2 m character) and a few skinned characters per scene. Use rigid segments for crowds.
 

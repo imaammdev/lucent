@@ -5,6 +5,9 @@ import type { Vec3 } from '../math/vec3.js';
  * plus indices. Geometries are immutable once uploaded; build a new one
  * to change shape.
  */
+/** Floats per vertex in the GPU buffer: position, normal, uv, colour. */
+export const VERTEX_FLOATS = 12;
+
 export class Geometry {
   readonly vertexCount: number;
   boundingSphere: { center: Vec3; radius: number };
@@ -18,9 +21,12 @@ export class Geometry {
     readonly normals: Float32Array,
     readonly uvs: Float32Array,
     readonly indices: Uint32Array | Uint16Array,
+    /** Optional per-vertex colour, RGBA (linear), multiplied with the material colour. */
+    readonly colors: Float32Array | null = null,
   ) {
     this.vertexCount = positions.length / 3;
     if (normals.length !== positions.length) throw new Error('[lucent] normals must match positions');
+    if (colors && colors.length !== (positions.length / 3) * 4) throw new Error('[lucent] colors need 4 values (r, g, b, a) per vertex');
     this.boundingSphere = computeSphere(positions);
   }
 
@@ -32,14 +38,16 @@ export class Geometry {
 
   private packed: Float32Array | null = null;
 
-  /** pos(3) + normal(3) + uv(2) = 8 floats per vertex. Reuses one buffer, since skins repack every frame. */
+  /** pos(3) + normal(3) + uv(2) + colour(4) = 12 floats per vertex. Reuses one buffer, since skins repack every frame. */
   interleaved(): Float32Array {
-    const n = this.vertexCount, P = this.positions, N = this.normals, U = this.uvs;
-    const out = (this.packed ??= new Float32Array(n * 8));
-    for (let i = 0, o = 0, p = 0, u = 0; i < n; i++, o += 8, p += 3, u += 2) {
+    const n = this.vertexCount, P = this.positions, N = this.normals, U = this.uvs, C = this.colors;
+    const out = (this.packed ??= new Float32Array(n * VERTEX_FLOATS));
+    for (let i = 0, o = 0, p = 0, u = 0, c = 0; i < n; i++, o += VERTEX_FLOATS, p += 3, u += 2, c += 4) {
       out[o] = P[p]; out[o + 1] = P[p + 1]; out[o + 2] = P[p + 2];
       out[o + 3] = N[p]; out[o + 4] = N[p + 1]; out[o + 5] = N[p + 2];
       out[o + 6] = U[u] ?? 0; out[o + 7] = U[u + 1] ?? 0;
+      if (C) { out[o + 8] = C[c]; out[o + 9] = C[c + 1]; out[o + 10] = C[c + 2]; out[o + 11] = C[c + 3]; }
+      else { out[o + 8] = 1; out[o + 9] = 1; out[o + 10] = 1; out[o + 11] = 1; }
     }
     return out;
   }

@@ -151,11 +151,12 @@ export function creaseOutline(pts: readonly Pt[], creaseDeg = 40, closed = true)
 }
 
 /** Build a Geometry from flat arrays. */
-export function makeGeometry(pos: number[], nrm: number[], idx: number[], uv?: number[]): Geometry {
+export function makeGeometry(pos: number[], nrm: number[], idx: number[], uv?: number[], colors?: Float32Array | null): Geometry {
   const count = pos.length / 3;
   return new Geometry(
     new Float32Array(pos), new Float32Array(nrm),
     new Float32Array(uv ?? new Array(count * 2).fill(0)),
     count > 65535 ? new Uint32Array(idx) : new Uint16Array(idx),
+    colors ?? null,
   );
 }

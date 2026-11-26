@@ -174,3 +174,19 @@ describe('surfaceLine', () => {
     expect(() => surfaceLine(body, [[5, 5], [6, 6]], { side: 'front' })).toThrow(/spans -1..1 and -0.5..0.5/);
   });
 });
+
+describe('blob colours', () => {
+  it('colours each region and blends where shapes meet; no colours means no colour buffer', () => {
+    const g = blob([{ sphere: [0, 0, 0], radius: 0.5, color: '#ff0000' }, { sphere: [0.8, 0, 0], radius: 0.4, color: '#0000ff' }], { smooth: 0.2, detail: 0.03 });
+    const p = g.positions, c = g.colors!;
+    expect(c).toBeTruthy();
+    let leftRed = 0, rightBlue = 0, mixed = 0;
+    for (let i = 0, o = 0; i < p.length; i += 3, o += 4) {
+      if (p[i] < -0.3 && c[o] > 0.9 && c[o + 2] < 0.1) leftRed++;
+      if (p[i] > 1.0 && c[o + 2] > 0.9 && c[o] < 0.1) rightBlue++;
+      if (p[i] > 0.35 && p[i] < 0.5 && c[o] > 0.15 && c[o + 2] > 0.15) mixed++;
+    }
+    expect(leftRed).toBeGreaterThan(20); expect(rightBlue).toBeGreaterThan(20); expect(mixed).toBeGreaterThan(5);
+    expect(blob([{ sphere: [0, 0, 0], radius: 0.5 }]).colors).toBeNull();
+  });
+});

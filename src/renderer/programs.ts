@@ -38,6 +38,7 @@ struct VIn {
   @location(0) position: vec3f,
   @location(1) normal: vec3f,
   @location(2) uv: vec2f,
+  @location(3) color: vec4f,
   @builtin(instance_index) iid: u32,
 }
 struct VOut {
@@ -126,7 +127,7 @@ fn lc_world(v: VIn) -> VOut {
   o.uv = v.uv * object.uvRepeat.xy;
   o.localPos = p;
   o.iid = v.iid;
-  o.icolor = inst.color;
+  o.icolor = inst.color * v.color;
   return o;
 }
 

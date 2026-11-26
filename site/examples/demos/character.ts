@@ -11,24 +11,26 @@ export default async function (el: HTMLElement) {
   const A = (35 * Math.PI) / 180, dx = Math.sin(A), dy = -Math.cos(A);
   const S = (x: number): Vec3[] => [[x * 0.17, 0.92, 0], [x * (0.17 + dx * 0.2), 0.92 + dy * 0.2, 0.005], [x * (0.17 + dx * 0.38), 0.92 + dy * 0.38, 0.02]];
   const L = (x: number): Vec3[] => [[x * 0.09, 0.56, 0], [x * 0.09, 0.29, 0.01], [x * 0.09, 0.07, 0]];
+  // Colours live in the skin itself and blend softly where shapes meet (no seams between shirt, sleeves and hands).
+  const SKIN = '#f0c29e', SHIRT = '#2fa58f', PANTS = '#34467a';
   const skin = blob([
-    { ellipsoid: [0, 0.79, 0], radii: [0.16, 0.21, 0.12] },                         // torso
-    { ellipsoid: [0, 0.6, 0], radii: [0.15, 0.1, 0.115] },                          // hips
-    { capsule: [[0, 0.95, 0], [0, 1.0, 0]], radius: 0.055 },                         // neck
-    { sphere: [0, 1.12, 0.01], radius: 0.165 },                                      // head
-    { ellipsoid: [0, 1.06, 0.13], radii: [0.05, 0.04, 0.05] },                       // cheeks and snout
+    { ellipsoid: [0, 0.79, 0], radii: [0.16, 0.21, 0.12], color: SHIRT },          // torso
+    { ellipsoid: [0, 0.6, 0], radii: [0.15, 0.1, 0.115], color: PANTS },           // hips
+    { capsule: [[0, 0.95, 0], [0, 1.0, 0]], radius: 0.055, color: SKIN },            // neck
+    { sphere: [0, 1.12, 0.01], radius: 0.165, color: SKIN },                         // head
+    { ellipsoid: [0, 1.06, 0.13], radii: [0.05, 0.04, 0.05], color: SKIN },          // cheeks and snout
     ...[1, -1].flatMap((x) => [
-      { capsule: [S(x)[0], S(x)[1]] as [Vec3, Vec3], radius: [0.052, 0.045] as [number, number] },   // upper arm
-      { capsule: [S(x)[1], S(x)[2]] as [Vec3, Vec3], radius: [0.045, 0.038] as [number, number] },   // forearm
-      { sphere: [x * (0.17 + dx * 0.43), 0.92 + dy * 0.43, 0.025] as Vec3, radius: 0.048 },            // hand
-      { capsule: [L(x)[0], L(x)[1]] as [Vec3, Vec3], radius: [0.068, 0.056] as [number, number] },   // thigh
-      { capsule: [L(x)[1], L(x)[2]] as [Vec3, Vec3], radius: [0.056, 0.045] as [number, number] },   // shin
+      { capsule: [S(x)[0], S(x)[1]] as [Vec3, Vec3], radius: [0.052, 0.045] as [number, number], color: SHIRT },   // sleeve
+      { capsule: [S(x)[1], S(x)[2]] as [Vec3, Vec3], radius: [0.045, 0.038] as [number, number], color: SKIN },    // forearm
+      { sphere: [x * (0.17 + dx * 0.43), 0.92 + dy * 0.43, 0.025] as Vec3, radius: 0.048, color: SKIN },            // hand
+      { capsule: [L(x)[0], L(x)[1]] as [Vec3, Vec3], radius: [0.068, 0.056] as [number, number], color: PANTS },   // thigh
+      { capsule: [L(x)[1], L(x)[2]] as [Vec3, Vec3], radius: [0.056, 0.045] as [number, number], color: PANTS },   // shin
     ]),
   ], { smooth: 0.05, detail: 0.01 });
 
   const hero = model({
     materials: {
-      skin: { color: '#5bb8a6', roughness: 0.45, clearcoat: 0.3 },
+      skin: { color: '#ffffff', roughness: 0.5, clearcoat: 0.15 },   // white: the skin's own colours show
       shoe: { color: '#f2efe8', roughness: 0.5 },
       sole: { color: '#2b2d33', roughness: 0.8 },
       eye: { color: '#141518', roughness: 0.08, clearcoat: 1 },

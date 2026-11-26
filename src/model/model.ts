@@ -173,7 +173,7 @@ function mirrorGeometry(g: Geometry): Geometry {
   for (let i = 0; i < p.length; i += 3) { p[i] = -p[i]; n[i] = -n[i]; }
   const idx = g.indices instanceof Uint32Array ? new Uint32Array(g.indices) : new Uint16Array(g.indices);
   for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
-  m = new Geometry(p, n, new Float32Array(g.uvs), idx);
+  m = new Geometry(p, n, new Float32Array(g.uvs), idx, g.colors);
   mirroredGeometry.set(g, m);
   return m;
 }
@@ -440,7 +440,7 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
     scored.forEach((s, k) => { bi[i * 4 + k] = s.j; bw[i * 4 + k] = w[k] / sum < 1e-3 ? 0 : w[k] / sum; });
   }
 
-  const geo = new Geometry(new Float32Array(src.positions), new Float32Array(src.normals), src.uvs, src.indices);
+  const geo = new Geometry(new Float32Array(src.positions), new Float32Array(src.normals), src.uvs, src.indices, src.colors);
   const mesh = new Mesh(geo, material);
   mesh.name = name;
   if (spec.castShadow !== undefined) mesh.castShadow = spec.castShadow;

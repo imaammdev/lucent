@@ -1,6 +1,7 @@
 // Blob: smooth organic shapes from simple solids blended together (signed distance fields, meshed with
 // surface nets). Character heads and bodies, animals, rocks, soft toys, clay-like forms.
 import type { Geometry } from './geometry.js';
+import { Color, type ColorInput } from '../math/color.js';
 import { quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 import { makeGeometry } from './profile.js';
@@ -10,6 +11,8 @@ type Common = {
   subtract?: boolean;
   /** Blend radius with the shapes before it, metres. Default: the blob's `smooth`. */
   smooth?: number;
+  /** This shape's colour; it blends softly into its neighbours. Shapes without one use the blob's `color`. */
+  color?: ColorInput;
 };
 /** One solid in a blob. Positions and sizes in metres; `rotation` is Euler radians. */
 export type BlobShape =
@@ -23,6 +26,10 @@ export interface BlobOptions {
   smooth?: number;
   /** Size of the sampling grid, metres; smaller is finer and slower. Default: about 1/80 of the size. */
   detail?: number;
+  /** Colour for shapes that don't give one (only used when some shape has a colour). Default white. */
+  color?: ColorInput;
+  /** How wide colour edges are, metres: small for clothing seams, larger for soft markings. Default about 1/5 of `smooth`. */
+  colorBlend?: number;
 }
 
 type Sdf = (x: number, y: number, z: number) => number;
@@ -112,7 +119,7 @@ export function blob(shapes: readonly BlobShape[], options: BlobOptions = {}): G
   const add = shapes.filter((s) => !s.subtract);
   if (!add.length) throw new Error('[lucent] blob needs at least one shape that is not subtract.');
   const k = Math.max(0, options.smooth ?? 0.05);
-  const parts = shapes.map((s) => ({ ...shapeSdf(s), sub: !!s.subtract, k: s.smooth ?? k }));
+  const parts = shapes.map((s) => ({ ...shapeSdf(s), sub: !!s.subtract, k: s.smooth ?? k, color: s.color }));
   const sdf: Sdf = (x, y, z) => {
     let d = Infinity;
     for (const p of parts) {
@@ -196,5 +203,25 @@ export function blob(shapes: readonly BlobShape[], options: BlobOptions = {}): G
     const L = Math.hypot(g[0], g[1], g[2]) || 1;
     nrm.push(g[0] / L, g[1] / L, g[2] / L);
   }
-  return makeGeometry(pos, nrm, idx);
+  // Colours: each vertex takes the colours of the shapes it is closest to, blended over their melt distance.
+  let colors: Float32Array | null = null;
+  if (parts.some((p) => !p.sub && p.color !== undefined)) {
+    const base = Color.from(options.color ?? '#ffffff');
+    const edge = options.colorBlend ?? Math.max(cell * 0.4, k * 0.2);
+    const adds = parts.filter((p) => !p.sub).map((p) => ({ f: p.f, c: p.color !== undefined ? Color.from(p.color) : base, soft: Math.max(1e-4, edge) }));
+    colors = new Float32Array((pos.length / 3) * 4);
+    const d = new Float64Array(adds.length);
+    for (let v = 0, o = 0; v < pos.length; v += 3, o += 4) {
+      let dmin = Infinity;
+      for (let i = 0; i < adds.length; i++) { d[i] = adds[i].f(pos[v], pos[v + 1], pos[v + 2]); dmin = Math.min(dmin, d[i]); }
+      let r = 0, g = 0, b = 0, sum = 0;
+      for (let i = 0; i < adds.length; i++) {
+        const w = Math.exp(-(d[i] - dmin) / adds[i].soft);
+        if (w < 1e-4) continue;
+        r += adds[i].c.r * w; g += adds[i].c.g * w; b += adds[i].c.b * w; sum += w;
+      }
+      colors[o] = r / sum; colors[o + 1] = g / sum; colors[o + 2] = b / sum; colors[o + 3] = 1;
+    }
+  }
+  return makeGeometry(pos, nrm, idx, undefined, colors);
 }
