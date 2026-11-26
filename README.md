@@ -39,6 +39,18 @@ standard({
 })
 ```
 
+## Time
+
+Scene time is an input: pause it, jump to any moment, or step it by a fixed amount. The same time always draws the same image, which is what video rendering and replays need.
+
+```ts
+const app = await createApp('#app', { autoplay: false })  // draws frame 0, then waits
+app.seek(2.5)            // jump to t = 2.5 s
+app.step(1 / 30)         // advance exactly one 30 fps frame
+await app.renderAt(4)    // seek and wait for the GPU, then capture
+const r = rng(42)        // seeded randomness instead of Math.random
+```
+
 ## What's in v0.2
 
 | Area | Included |

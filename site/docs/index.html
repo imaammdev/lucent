@@ -23,6 +23,7 @@
         <span class="group">Start</span>
         <a href="#install">Install</a>
         <a href="#create-app">createApp</a>
+        <a href="#time">Time</a>
         <a href="#scene">Scene graph</a>
         <span class="group">Build</span>
         <a href="#geometry">Geometry</a>
@@ -72,18 +73,48 @@ import { noise, position } from 'lucent3d/shader'</pre>
           <tr><td><code>pixelRatio</code></td><td><code>2</code></td><td>Upper limit on devicePixelRatio.</td></tr>
           <tr><td><code>samples</code></td><td><code>4</code></td><td>MSAA sample count: 4 or 1.</td></tr>
           <tr><td><code>pauseWhenHidden</code></td><td><code>true</code></td><td>Stop rendering while the canvas is scrolled out of view.</td></tr>
+          <tr><td><code>autoplay</code></td><td><code>true</code></td><td>Start the clock. With <code>false</code> the app draws frame 0 and waits for <a href="#time"><code>seek</code> or <code>step</code></a>.</td></tr>
         </table>
         <h3>The App</h3>
         <table>
           <tr><th>Member</th><th>What it is</th></tr>
           <tr><td><code>app.add(...nodes)</code></td><td>Add to the scene. Returns the first node.</td></tr>
-          <tr><td><code>app.time</code></td><td>A signal of seconds since start. Read it in reactive props to animate.</td></tr>
+          <tr><td><code>app.time</code></td><td>A signal of scene time in seconds. Read it in reactive props to animate.</td></tr>
+          <tr><td><code>app.seek(t)</code>, <code>app.step(dt)</code>, <code>app.renderAt(t)</code></td><td>Move the clock yourself. See <a href="#time">Time</a>.</td></tr>
+          <tr><td><code>app.play()</code>, <code>app.pause()</code>, <code>app.playing</code>, <code>app.timeScale</code></td><td>Playback control. <code>timeScale</code> 0.5 is slow motion.</td></tr>
           <tr><td><code>app.onFrame(fn)</code></td><td>Runs every frame with <code>{ time, dt, frame }</code>. Returns an unsubscribe function.</td></tr>
           <tr><td><code>app.setEnvironment(p)</code></td><td>Swap the lighting preset; the automatic sun follows.</td></tr>
           <tr><td><code>app.pickAt(x, y)</code></td><td>The nearest mesh under a point in client pixels.</td></tr>
           <tr><td><code>app.scene</code>, <code>.camera</code>, <code>.renderer</code>, <code>.controls</code>, <code>.sun</code></td><td>The parts, for full control.</td></tr>
           <tr><td><code>app.stop()</code>, <code>app.start()</code>, <code>app.dispose()</code></td><td>Lifecycle.</td></tr>
         </table>
+
+        <h2 id="time">Time</h2>
+        <p>Scene time is an input you control. By default it runs in real time. Pause it, jump to any moment, or step it by a fixed amount: the same time always draws the same image, which is what video rendering and replays need.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, roundedBox, rng } from 'lucent3d'
+
+const app = await createApp('#app', { autoplay: false })   // draws frame 0, then waits
+
+app.add(mesh({
+  geometry: roundedBox(1, 1, 1, 0.1),
+  rotation: () => [0, app.time.value * 0.8, 0],   // computed from time: works with seek
+}))
+
+app.seek(2.5)                     // jump to t = 2.5 s and draw it
+app.step(1 / 30)                  // advance exactly one 30 fps frame
+await app.renderAt(4)             // seek, then wait for the GPU: safe to capture
+app.timeScale = 0.5; app.play()   // slow motion
+
+const r = rng(42)                 // seeded: the same "random" values on every run
+const x = r.range(-5, 5), n = r.int(1, 6), c = r.pick(['red', 'blue'])</pre>
+        <table>
+          <tr><th>Method</th><th>What it does</th></tr>
+          <tr><td><code>seek(t)</code></td><td>Jump to <code>t</code> seconds and draw. Frame handlers get <code>dt = 0</code>.</td></tr>
+          <tr><td><code>step(dt)</code></td><td>Advance exactly <code>dt</code> and draw. A fixed <code>dt</code> makes a simulation repeatable.</td></tr>
+          <tr><td><code>renderAt(t)</code></td><td>Seek, and resolve once the GPU has finished the frame.</td></tr>
+          <tr><td><code>rng(seed)</code></td><td>Seeded random numbers: <code>r()</code>, <code>r.range(a, b)</code>, <code>r.int(a, b)</code>, <code>r.pick(list)</code>, <code>r.chance(p)</code>.</td></tr>
+        </table>
+        <p><strong>Rule of thumb:</strong> compute motion from <code>time</code> (<code>angle = time * speed</code>) and it works with <code>seek</code>. Motion added up from <code>dt</code> each frame (physics, a car's speed) only replays exactly when you move forward with <code>step</code>. Use <code>rng</code>, not <code>Math.random</code>.</p>
 
         <h2 id="scene">Scene graph</h2>
         <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>

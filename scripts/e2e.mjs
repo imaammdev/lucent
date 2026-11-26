@@ -84,5 +84,23 @@ async function open(url) {
   check('no errors (home)', errors.length === 0, errors.join(' | '));
   await p.close();
 }
+{ // time: seek draws the same frame for the same t; pause holds it; step advances exactly
+  const { p, errors } = await open('/examples/view.html?d=hello&bare'); // bare: no stats overlay in the shots
+  const shot = async (t) => { await p.evaluate((t) => __app.renderAt(t), t); return (await p.locator('canvas').first().screenshot()).toString('base64'); };
+  await p.evaluate(() => __app.pause());
+  const a = await shot(2), b2 = await shot(7), c = await shot(2);
+  check('seek(2) is identical after seeking elsewhere', a === c);
+  check('different times draw different frames', a !== b2);
+  await p.waitForTimeout(400);
+  const held = await p.evaluate(() => __app.time.value);
+  check('pause holds the clock', held === 2 && !(await p.evaluate(() => __app.playing)), String(held));
+  const t = await p.evaluate(() => { for (let i = 0; i < 30; i++) __app.step(1 / 30); return __app.time.value; });
+  check('step(1/30) x30 advances one second', Math.abs(t - 3) < 1e-9, t.toFixed(6));
+  await p.evaluate(() => { __app.timeScale = 0; __app.play(); });
+  await p.waitForTimeout(300);
+  check('timeScale 0 freezes playback', (await p.evaluate(() => __app.time.value)) === t);
+  check('no errors (time)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
 await b.close();
 process.exit(fails ? 1 : 0);

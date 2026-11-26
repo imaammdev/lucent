@@ -53,6 +53,11 @@ export interface AppOptions extends PostOptions {
   pauseWhenHidden?: boolean;
   /** Show a friendly message in the container when WebGPU is missing. Default true. */
   fallback?: boolean;
+  /**
+   * Start the clock running. Default true. With `false` the app draws frame 0 and then
+   * waits: move time yourself with `seek(t)` or `step(dt)`, e.g. to capture video frames.
+   */
+  autoplay?: boolean;
 }
 
 export type FrameHandler = (info: FrameInfo) => void;
@@ -67,9 +72,14 @@ export class App {
   readonly controls: OrbitControls | null;
   /** The automatic key light (null if `sun: false`). */
   readonly sun: DirectionalLight | null;
-  /** Seconds since start, as a signal. Read it in reactive props to animate. */
+  /**
+   * Scene time in seconds, as a signal. Read it in reactive props to animate:
+   * anything computed from `time` (rather than added up from `dt`) also works with `seek`.
+   */
   readonly time: Signal<number> = signal(0);
   readonly frame: Signal<number> = signal(0);
+  /** Playback speed while playing: 1 is real time, 0.5 slow motion, 0 frozen. */
+  timeScale = 1;
 
   private handlers = new Set<FrameHandler>();
   private raf = 0;
@@ -206,10 +216,41 @@ export class App {
     this.canvas.style.cursor = next && (next.object.onClick || next.object.onPointerEnter) ? 'pointer' : '';
   }
 
-  /** Render one frame now. */
+  /** True while the clock is running (see `play` and `pause`). */
+  get playing() {
+    return this.running;
+  }
+
+  /** Render one frame now, advancing the clock by `dt` real seconds (scaled by `timeScale`). */
   renderFrame(dt = 0) {
-    this.elapsed += dt;
-    const info: FrameInfo = { time: this.elapsed, dt, frame: this.frameCount++ };
+    this.tick(this.elapsed + dt * this.timeScale, dt * this.timeScale);
+  }
+
+  /**
+   * Jump to `t` seconds and draw that moment. Frame handlers get `dt = 0`.
+   * Scenes that derive motion from `time` draw the same image for the same `t`, every time.
+   */
+  seek(t: number) {
+    this.tick(Math.max(0, t), 0);
+  }
+
+  /**
+   * Advance the clock by exactly `dt` seconds and draw. Use a fixed `dt` (like 1/30) to run
+   * a simulation deterministically, for example when rendering a game or physics scene to video.
+   */
+  step(dt = 1 / 60) {
+    this.tick(this.elapsed + dt, dt);
+  }
+
+  /** Seek to `t` and resolve once the GPU has finished drawing it: safe to capture the canvas then. */
+  async renderAt(t: number): Promise<void> {
+    this.seek(t);
+    await this.renderer.device.queue.onSubmittedWorkDone();
+  }
+
+  private tick(time: number, dt: number) {
+    this.elapsed = time;
+    const info: FrameInfo = { time, dt, frame: this.frameCount++ };
     batch(() => {
       this.time.value = info.time;
       this.frame.value = info.frame;
@@ -221,6 +262,16 @@ export class App {
     this.controls?.update(dt);
     if (this.pointer || this.hovered) this.updateHover();
     this.renderer.render(this.scene, this.camera, info.time);
+  }
+
+  /** Start the clock (the default unless `autoplay: false`). */
+  play() {
+    this.start();
+  }
+
+  /** Stop the clock. The last frame stays on screen; `seek` and `step` still work. */
+  pause() {
+    this.stop();
   }
 
   start() {
@@ -305,6 +356,7 @@ export async function createApp(target: string | HTMLElement, options: AppOption
     throw e;
   }
   const app = new App(renderer, options, await envPromise);
-  app.start();
+  if (options.autoplay ?? true) app.start();
+  else app.seek(0);
   return app;
 }
