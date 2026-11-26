@@ -190,3 +190,10 @@ describe('blob colours', () => {
     expect(blob([{ sphere: [0, 0, 0], radius: 0.5 }]).colors).toBeNull();
   });
 });
+
+describe('lathe orientation', () => {
+  it('a closed solid listed top to bottom still faces outward', () => {
+    const r = inspect(lathe([[0, 1], [0.4, 0.8], [0.5, 0.3], [0, 0]], { smooth: true }));
+    expect(r.facing).toBeGreaterThan(0.98);
+  });
+});

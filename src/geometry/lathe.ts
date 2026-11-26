@@ -26,6 +26,13 @@ export function lathe(points: readonly Pt[], options: LatheOptions = {}): Geomet
   if (points.length < 2) throw new Error('[lucent] lathe needs at least 2 [radius, y] points.');
   for (const p of points) if (!(p[0] >= 0) || !Number.isFinite(p[1])) throw new Error(`[lucent] lathe points are [radius, y] with radius ≥ 0, got ${JSON.stringify(p)}.`);
   let prof: Pt[] = points.map((p) => [p[0], p[1]]);
+  // A closed solid (both ends on the axis) listed the wrong way round (top to bottom) would face inward:
+  // its outline's signed area tells, so flip it.
+  if (prof[0][0] < 1e-6 && prof[prof.length - 1][0] < 1e-6) {
+    let area = 0;
+    for (let i = 0; i < prof.length; i++) { const [r0, y0] = prof[i], [r1, y1] = prof[(i + 1) % prof.length]; area += r0 * y1 - r1 * y0; }
+    if (area < 0) prof = prof.reverse();
+  }
   if (options.smooth && prof.length > 2) {
     const c = path(prof.map(([r, y]) => [r, y, 0]));
     prof = c.sample(Math.max(16, Math.ceil(c.length / 0.01) + 1)).map(([r, y]) => [Math.max(0, r), y]);

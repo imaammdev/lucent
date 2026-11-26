@@ -11,7 +11,7 @@ const rest = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--bas
 const outDir = thumbs ? 'site/public/thumbs' : process.env.SHOT_DIR || 'shots';
 mkdirSync(outDir, { recursive: true });
 
-const ALL = ['hello', 'playground', 'animation', 'shapes', 'excavator', 'coupe', 'character', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
+const ALL = ['hello', 'playground', 'characters', 'animation', 'shapes', 'excavator', 'coupe', 'character', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
 const targets = rest.length ? rest : thumbs ? ALL : ['hello'];
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || '/usr/bin/google-chrome',

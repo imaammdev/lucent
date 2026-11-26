@@ -1,7 +1,7 @@
 // Playground: a tiny game. Run and jump with WASD/arrows/gamepad and Space; push crates, kick balls, climb the
 // ramp and collect the coins. Input, physics (static walls and ramps, moving crates and balls, a walking
 // character, coin sensors) and a follow camera, in one page.
-import { createApp, mesh, group, roundedBox, sphere, torus, cylinder, standard, looks, input, physics, sound, rng, hsl, type Vec3 } from 'lucent3d';
+import { createApp, mesh, roundedBox, sphere, torus, standard, looks, input, physics, sound, rng, hsl, model, humanoid, motion, lathe, type Vec3 } from 'lucent3d';
 
 export default async function (el: HTMLElement) {
   const app = await createApp(el, { environment: 'overcast', controls: false, camera: { position: [0, 7, 11], target: [0, 0, 0], fov: 45 } });
@@ -38,17 +38,21 @@ export default async function (el: HTMLElement) {
     world.add(b, { shape: 'sphere', mass: 1, bounce: 0.6, onCollide: (_, impact) => { if (impact > 1.2) audio.play('hit', { at: b, volume: Math.min(1, impact / 6) }); } });
   }
 
-  // The player: a simple figure on a walking character body (origin at its feet).
-  const body = standard({ color: '#ff5a3c', roughness: 0.45, clearcoat: 0.4 });
-  const player = group({ position: [0, 0, 6] },
-    mesh({ geometry: roundedBox(0.55, 0.75, 0.4, 0.18), material: body, position: [0, 0.75, 0] }),
-    mesh({ geometry: sphere(0.25), material: looks.ceramic('#f4e6d8'), position: [0, 1.38, 0] }),
-    mesh({ geometry: sphere(0.05), material: looks.plastic('#15161a'), position: [0.09, 1.42, 0.22] }),
-    mesh({ geometry: sphere(0.05), material: looks.plastic('#15161a'), position: [-0.09, 1.42, 0.22] }),
-    ...[1, -1].map((s) => mesh({ geometry: cylinder(0.09, 0.08, 0.4), material: looks.plastic('#2d3142'), position: [s * 0.14, 0.2, 0] })),
-  );
+  // The player: a rigged, skinned character (origin at its feet) animated by motion() from the physics body.
+  const rig = humanoid({ height: 1.25, style: 'cartoon', colors: { skin: '#f0c29e', top: '#ff5a3c', bottom: '#2d3142', shoes: '#f4f1ea' } });
+  const r0 = rig.size.headRadius;
+  const player = model({
+    parts: {
+      ...rig.parts, ...rig.face(),
+      cap: { parent: 'head', shape: lathe([[0, r0 * 0.15], [r0 * 1.06, r0 * 0.15], [r0 * 1.04, r0 * 0.45], [r0 * 0.75, r0 * 0.95], [0, r0 * 1.08]], { smooth: true }), material: { color: '#2f6fd6', roughness: 0.6 }, position: rig.local('head', rig.at.head) },
+      peak: { parent: 'cap', shape: roundedBox(r0 * 1.3, r0 * 0.08, r0 * 0.9, r0 * 0.04), material: { color: '#2f6fd6', roughness: 0.6 }, position: [0, r0 * 0.2, r0 * 0.95] },
+    },
+    skins: { body: { shape: rig.body(), material: { color: '#ffffff', roughness: 0.5, clearcoat: 0.15 } } },
+  });
+  player.position = [0, 0, 6];
   app.add(player);
-  const hero = world.character(player, { radius: 0.32, height: 1.6 });
+  const hero = world.character(player, { radius: 0.3, height: 1.25 });
+  motion(player, { speed: () => Math.hypot(hero.velocity[0], hero.velocity[2]), airborne: () => !hero.grounded });
 
   // Coins: sensors that disappear when touched.
   let score = 0, total = 0;

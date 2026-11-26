@@ -1,0 +1,196 @@
+// Humanoid rigs: a ready-made, correctly built skeleton in chosen proportions, landmarks to model against,
+// a body made of blob shapes you can recolour and reshape, and an optional face. The result plugs into
+// model(): parts for the blueprint and shapes for a skin. motion() then animates it.
+import { blob, type BlobShape } from '../geometry/blob.js';
+import { lathe } from '../geometry/lathe.js';
+import { sphere } from '../geometry/shapes.js';
+import type { Geometry } from '../geometry/geometry.js';
+import type { ColorInput } from '../math/color.js';
+import type { Vec3 } from '../math/vec3.js';
+import { m4 } from '../math/mat4.js';
+import { quat } from '../math/quat.js';
+import type { PartSpec } from '../model/model.js';
+
+export type HumanoidStyle = 'chibi' | 'cartoon' | 'realistic';
+
+/** Proportions as fractions of height (realistic adults are about 7.5 heads tall; chibi about 3). */
+// `neck` is the visible neck length as a fraction of height; shoulders sit just below the head.
+const STYLES: Record<HumanoidStyle, { heads: number; hip: number; knee: number; ankle: number; neck: number; shoulderHalf: number; hipHalf: number; arm: number; build: number }> = {
+  chibi: { heads: 2.9, hip: 0.3, knee: 0.165, ankle: 0.045, neck: 0.012, shoulderHalf: 0.145, hipHalf: 0.075, arm: 0.27, build: 1.25 },
+  cartoon: { heads: 4.6, hip: 0.41, knee: 0.22, ankle: 0.045, neck: 0.028, shoulderHalf: 0.13, hipHalf: 0.068, arm: 0.33, build: 1.1 },
+  realistic: { heads: 7.5, hip: 0.5, knee: 0.27, ankle: 0.04, neck: 0.042, shoulderHalf: 0.115, hipHalf: 0.055, arm: 0.37, build: 1 },
+};
+
+export interface HumanoidOptions {
+  /** Standing height in metres (feet to top of head). Default 1.2. */
+  height?: number;
+  /** Proportions: big-headed 'chibi', 'cartoon' (default) or 'realistic'. */
+  style?: HumanoidStyle;
+  /** Body thickness: 0.8 slim … 1 average … 1.4 chunky. Default 1. */
+  build?: number;
+  /** Colours of the body regions (blended softly where they meet). */
+  colors?: { skin?: ColorInput; top?: ColorInput; bottom?: ColorInput; shoes?: ColorInput };
+  /** How far the arms angle out in the rest pose, degrees. Default 35 (an A-pose; keeps arms off the body). */
+  armAngle?: number;
+}
+
+/** Points on the skeleton in the model's frame (feet on the ground at y = 0, facing +z), for placing your own shapes. */
+export interface Landmarks {
+  head: Vec3; headTop: number; headRadius: number; neck: Vec3; chest: Vec3; hips: Vec3;
+  shoulderLeft: Vec3; elbowLeft: Vec3; wristLeft: Vec3; handLeft: Vec3;
+  hipLeft: Vec3; kneeLeft: Vec3; ankleLeft: Vec3; toeLeft: Vec3;
+  /** The face's front surface, for eyes and mouth: centre of the face. */
+  face: Vec3;
+}
+
+export interface Humanoid {
+  /** Skeleton parts for `model({ parts })`: hips, spine, chest, neck, head, and Left/Right shoulder, upperArm, forearm, hand, thigh, shin, foot. */
+  parts: Record<string, PartSpec>;
+  /** Where things are, in the model's frame. Right-side points are the left ones with x negated. */
+  at: Landmarks;
+  /** Body volumes as blob shapes in the model's frame. Edit, extend or recolour, then `blob(shapes)`. */
+  shapes: BlobShape[];
+  /** The body as one smooth, coloured skin (blob of `shapes`), ready for `skins: { body: { shape: rig.body(), material: { color: '#ffffff' } } }`. */
+  body(options?: { detail?: number; extra?: BlobShape[] }): Geometry;
+  /** Face parts (eyes with pupils and blinking eyelids, a mouth) to add to `parts`. */
+  face(options?: { eye?: ColorInput; pupil?: ColorInput; lid?: ColorInput; mouth?: ColorInput | false; size?: number }): Record<string, PartSpec>;
+  /** Proportion numbers used, metres. */
+  size: { height: number; headRadius: number; legLength: number; armLength: number };
+  /**
+   * Turn a point in the model's frame (e.g. from `at`) into a part's own frame at rest, for `position` of things you
+   * attach: `beanie: { parent: 'head', shape, position: rig.local('head', [0, rig.at.headTop - 0.05, 0]) }`.
+   */
+  local(part: string, point: Vec3): Vec3;
+}
+
+const mirrorX = (p: Vec3): Vec3 => [-p[0], p[1], p[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+/**
+ * A humanoid skeleton and body in chosen proportions:
+ *
+ * ```ts
+ * const rig = humanoid({ height: 1.1, style: 'chibi', colors: { skin: '#f0c29e', top: '#2fa58f', bottom: '#34467a', shoes: '#f4f1ea' } })
+ * const hero = model({
+ *   parts: { ...rig.parts, ...rig.face(), cap: { parent: 'head', shape: myCap, position: [0, rig.size.headRadius * 0.5, 0] } },
+ *   skins: { body: { shape: rig.body(), material: { color: '#ffffff', roughness: 0.5 } } },
+ * })
+ * motion(hero, { speed: () => player.speed })   // idle, walk, run, look and blink, all automatic
+ * ```
+ */
+export function humanoid(options: HumanoidOptions = {}): Humanoid {
+  const H = options.height ?? 1.2;
+  const st = STYLES[options.style ?? 'cartoon'];
+  if (!st) throw new Error(`[lucent] humanoid style must be 'chibi', 'cartoon' or 'realistic', got "${options.style}".`);
+  const build = (options.build ?? 1) * st.build;
+  const A = ((options.armAngle ?? 35) * Math.PI) / 180;
+  const hh = H / st.heads, headR = hh * 0.5;
+  const hipY = H * st.hip, kneeY = H * st.knee, ankleY = H * st.ankle;
+  const shoulderY = H - headR * 1.9 - H * st.neck, neckTop = shoulderY + H * st.neck * 0.7;
+  const sx = H * st.shoulderHalf, hx = H * st.hipHalf;
+  const upper = H * st.arm * 0.52, fore = H * st.arm * 0.48;
+  const chestY = hipY + (shoulderY - hipY) * 0.62, spineY = hipY + (shoulderY - hipY) * 0.25;
+  const dir: Vec3 = [Math.sin(A), -Math.cos(A), 0];
+  const along = (p: Vec3, d: number): Vec3 => [p[0] + dir[0] * d, p[1] + dir[1] * d, p[2] + dir[2] * d];
+
+  const at: Landmarks = {
+    head: [0, H - headR, 0.01 * H], headTop: H, headRadius: headR, neck: [0, shoulderY, 0], chest: [0, chestY, 0], hips: [0, hipY, 0],
+    shoulderLeft: [sx, shoulderY - 0.02 * H, 0], elbowLeft: [0, 0, 0], wristLeft: [0, 0, 0], handLeft: [0, 0, 0],
+    hipLeft: [hx, hipY - 0.02 * H, 0], kneeLeft: [hx, kneeY, 0.008 * H], ankleLeft: [hx, ankleY, 0], toeLeft: [hx, 0.02 * H, 0.1 * H * (st.heads < 4 ? 0.9 : 1)],
+    face: [0, H - headR * 1.05, 0.01 * H + headR * 0.97],
+  };
+  at.elbowLeft = along(at.shoulderLeft, upper);
+  at.wristLeft = along(at.elbowLeft, fore);
+  at.handLeft = along(at.wristLeft, H * 0.035);
+
+  // Skeleton: positions are relative to each parent's pivot. Limb frames are turned to lie along the limb.
+  const parts: Record<string, PartSpec> = {
+    hips: { position: at.hips },
+    spine: { parent: 'hips', position: [0, spineY - hipY, 0], joint: { type: 'hinge', axis: 'x', min: -30, max: 40 } },
+    chest: { parent: 'spine', position: [0, chestY - spineY, 0], joint: { type: 'turn', min: -40, max: 40 } },
+    neck: { parent: 'chest', position: [0, shoulderY - chestY, 0], joint: { type: 'turn', min: -80, max: 80 } },
+    head: { parent: 'neck', position: [0, neckTop - shoulderY, 0], joint: { type: 'hinge', axis: 'x', min: -35, max: 35 } },
+    shoulderLeft: { parent: 'chest', position: sub(at.shoulderLeft, [0, chestY, 0]), joint: { type: 'hinge', axis: 'x', min: -170, max: 80 }, mirror: 'x' },
+    upperArmLeft: { parent: 'shoulderLeft', rotation: [0, 0, A], joint: { type: 'hinge', axis: 'z', min: -50, max: 150 } },
+    forearmLeft: { parent: 'upperArmLeft', position: [0, -upper, 0], joint: { type: 'hinge', axis: 'x', min: -150, max: 0 } },
+    handLeft: { parent: 'forearmLeft', position: [0, -fore, 0], joint: { type: 'hinge', axis: 'x', min: -60, max: 60 } },
+    thighLeft: { parent: 'hips', position: sub(at.hipLeft, at.hips), joint: { type: 'hinge', axis: 'x', min: -100, max: 60 }, mirror: 'x' },
+    shinLeft: { parent: 'thighLeft', position: [0, at.kneeLeft[1] - at.hipLeft[1], at.kneeLeft[2]], joint: { type: 'hinge', axis: 'x', min: 0, max: 150 } },
+    footLeft: { parent: 'shinLeft', position: [0, ankleY - kneeY, -at.kneeLeft[2]], joint: { type: 'hinge', axis: 'x', min: -40, max: 50 } },
+  };
+
+  // Body volumes (model frame). Chunkier styles get rounder limbs.
+  const c = options.colors ?? {};
+  const skin = c.skin ?? '#f0c29e', top = c.top ?? '#4b7bd6', bottom = c.bottom ?? '#3a3f55', shoes = c.shoes ?? '#f2efe8';
+  const t = H * 0.01 * build; // thickness unit
+  // Legs never touch each other (or the skin would merge them): thighs stay thinner than the hip spacing allows.
+  const thigh = Math.min(5.6 * t, hx * 0.78);
+  const arm = (sgn: 1 | -1) => {
+    const s = sgn > 0 ? (p: Vec3) => p : mirrorX;
+    return [
+      { capsule: [s(at.shoulderLeft), s(at.elbowLeft)] as [Vec3, Vec3], radius: [4.4 * t, 3.8 * t] as [number, number], color: top },
+      { capsule: [s(at.elbowLeft), s(at.wristLeft)] as [Vec3, Vec3], radius: [3.7 * t, 3.1 * t] as [number, number], color: skin },
+      { sphere: s(at.handLeft), radius: 4.0 * t * (st.heads < 4 ? 1.15 : 1), color: skin },
+    ] as BlobShape[];
+  };
+  const leg = (sgn: 1 | -1) => {
+    const s = sgn > 0 ? (p: Vec3) => p : mirrorX;
+    const footC: Vec3 = [at.ankleLeft[0], ankleY * 0.75, at.toeLeft[2] * 0.45];
+    return [
+      { capsule: [s(at.hipLeft), s(at.kneeLeft)] as [Vec3, Vec3], radius: [thigh, thigh * 0.82] as [number, number], color: bottom },
+      { capsule: [s(at.kneeLeft), s(at.ankleLeft)] as [Vec3, Vec3], radius: [thigh * 0.82, thigh * 0.64] as [number, number], color: bottom },
+      { ellipsoid: s(footC), radii: [4.2 * t, Math.max(ankleY * 0.85, 2.5 * t), at.toeLeft[2] * 0.75] as Vec3, color: shoes },
+    ] as BlobShape[];
+  };
+  const torsoH = shoulderY - hipY;
+  const shapes: BlobShape[] = [
+    { ellipsoid: [0, chestY - torsoH * 0.05, 0], radii: [sx * 0.95, torsoH * 0.5, 9 * t], color: top },
+    { ellipsoid: [0, hipY + torsoH * 0.06, 0], radii: [hx * 1.75, torsoH * 0.3, 8.4 * t], color: bottom },
+    { capsule: [[0, shoulderY - 0.02 * H, 0], [0, neckTop + headR * 0.3, 0]], radius: Math.max(3.6 * t, headR * 0.32), color: skin },
+    { sphere: at.head, radius: headR, color: skin },
+    ...arm(1), ...arm(-1), ...leg(1), ...leg(-1),
+  ];
+
+  const size = { height: H, headRadius: headR, legLength: hipY, armLength: upper + fore };
+  // Rest-pose frames of every part, by composing positions and rotations down the chain.
+  const frames = new Map<string, Float32Array>();
+  const frameOf = (name: string): Float32Array => {
+    let f = frames.get(name);
+    if (f) return f;
+    const p = parts[name];
+    if (!p) throw new Error(`[lucent] humanoid.local: no part "${name}". Parts: ${Object.keys(parts).join(', ')}.`);
+    const own = m4.compose(m4.create(), p.position ?? [0, 0, 0], quat.fromEuler(p.rotation ?? [0, 0, 0]), [1, 1, 1]);
+    f = p.parent ? m4.multiply(m4.create(), frameOf(p.parent), own) : own;
+    frames.set(name, f);
+    return f;
+  };
+  const local = (part: string, point: Vec3): Vec3 => {
+    const base = part.replace(/Right$/, 'Left'), mirrored = base !== part;
+    const p = mirrored ? mirrorX(point) : point;
+    return m4.transformPoint(m4.invert(m4.create(), frameOf(base))!, p) as Vec3;
+  };
+  return {
+    parts, at, shapes, size, local,
+    body: (o = {}) => blob([...shapes, ...(o.extra ?? [])], { smooth: H * 0.035, detail: o.detail ?? H * 0.0095 }),
+    face: (o = {}) => {
+      const k = o.size ?? 1, r = headR;
+      const headPivotY = neckTop;
+      // Positions relative to the head pivot (the neck top).
+      const hc: Vec3 = [at.head[0], at.head[1] - headPivotY, at.head[2]];
+      const eyeR = r * 0.16 * k * (st.heads < 4 ? 1.25 : 1);
+      const ex = r * 0.36, ey = hc[1] + r * 0.08, ez = hc[2] + Math.sqrt(Math.max(0, r * r - ex * ex - (r * 0.08) ** 2)) - eyeR * 0.45;
+      const face: Record<string, PartSpec> = {
+        eyeLeft: { parent: 'head', shape: sphere(eyeR), material: { color: o.eye ?? '#ffffff', roughness: 0.15, clearcoat: 1 }, position: [ex, ey, ez], mirror: 'x' },
+        pupilLeft: { parent: 'eyeLeft', shape: sphere(eyeR * 0.58), material: { color: o.pupil ?? '#17181c', roughness: 0.05, clearcoat: 1 }, position: [0, 0, eyeR * 0.55] },
+        // Eyelids: a half-shell tucked up behind each eye that swings down over it to blink (0 open, 150 closed).
+        lidLeft: { parent: 'eyeLeft', shape: lathe([[eyeR * 1.1, 0], [eyeR * 1.08, eyeR * 0.2], [eyeR * 0.7, eyeR * 0.94], [0, eyeR * 1.1]], { smooth: true }), material: { color: o.lid ?? (c.skin ?? '#f0c29e'), roughness: 0.6 }, rotation: [-0.95, 0, 0], joint: { type: 'hinge', axis: 'x', min: 0, max: 150 } },
+      };
+      if (o.mouth !== false) {
+        const mw = r * 0.22, my = hc[1] - r * 0.38, mz = hc[2] + Math.sqrt(Math.max(0, r * r - (r * 0.38) ** 2)) - r * 0.02;
+        face.mouth = { parent: 'head', shape: blob([{ capsule: [[-mw, mw * 0.35, 0], [0, 0, 0]], radius: mw * 0.13 }, { capsule: [[0, 0, 0], [mw, mw * 0.35, 0]], radius: mw * 0.13 }], { smooth: mw * 0.05, detail: mw * 0.04 }), material: { color: o.mouth ?? '#5a2a24', roughness: 0.5 }, position: [0, my, mz] };
+      }
+      return face;
+    },
+  };
+}
+

@@ -223,7 +223,38 @@ Tips:
 
 ## Characters
 
-Two ways, both with `model()`:
+**People (and anything humanoid): start from `humanoid()` and `motion()`.** The rig gives a correctly built skeleton in chosen proportions, landmarks to model against, a coloured body skin and a face; motion animates it (idle breathing, blinking, walk and run matched to speed, airborne pose, looking at things, gestures).
+```ts
+import { model, humanoid, motion, lathe, roundedBox } from 'lucent3d'
+const rig = humanoid({
+  height: 1.2,                                   // metres, feet to top of head
+  style: 'cartoon',                              // 'chibi' (≈3 heads tall, big head), 'cartoon' (≈4.6), 'realistic' (≈7.5)
+  build: 1,                                      // 0.8 slim … 1.4 chunky
+  colors: { skin: '#f0c29e', top: '#ff5a3c', bottom: '#2d3142', shoes: '#f4f1ea' },   // shirt/sleeves, trousers, shoes; blended edges
+})
+const r = rig.size.headRadius
+const hero = model({
+  parts: {
+    ...rig.parts,                                // hips, spine, chest, neck, head, shoulder/upperArm/forearm/hand and thigh/shin/foot (Left/Right)
+    ...rig.face(),                               // eyes with pupils and blinking lids, a mouth: face({ eye, pupil, lid, mouth: '#5a2a24' | false, size })
+    cap: { parent: 'head', shape: lathe([[0, r * 0.15], [r * 1.06, r * 0.15], [r * 1.04, r * 0.45], [r * 0.75, r * 0.95], [0, r * 1.08]], { smooth: true }),
+           material: { color: '#2f6fd6' }, position: rig.local('head', rig.at.head) },   // rig.local(part, modelPoint) → that part's coordinates
+  },
+  skins: { body: { shape: rig.body(), material: { color: '#ffffff', roughness: 0.5 } } },   // white material: the skin's own colours show
+})
+const moves = motion(hero, {
+  speed: () => Math.hypot(player.velocity[0], player.velocity[2]),   // m/s; 0 idles, ~1 walks, 3+ runs (strides match, no foot sliding)
+  airborne: () => !player.grounded,                                   // jump/fall pose
+  lookAt: () => target.worldPosition,                                 // a node or point, or null; head turns up to 70°
+})
+moves.play('wave', 2)                            // 'wave' | 'cheer' | 'point'; or moves.gesture = 'wave' while something is true
+```
+- With physics: `const player = world.character(hero, { radius: 0.3, height: 1.25 })` and feed its velocity and `grounded` to motion, as above. Along a path: `follow(hero, road, { speed: 1.2, onUpdate: (s) => (speed = s.speed) })` and `motion(hero, { speed: () => speed })`.
+- Landmarks for your own additions, in the model's frame: `rig.at.head` (centre), `headTop`, `headRadius`, `face` (front of the face), `neck`, `chest`, `hips`, `shoulderLeft`, `elbowLeft`, `wristLeft`, `handLeft`, `hipLeft`, `kneeLeft`, `ankleLeft`, `toeLeft` (right side: negate x). Attach hats, hair, backpacks, tools as parts with `position: rig.local(part, point)`.
+- Reshape the body: edit `rig.shapes` (blob shapes with colours: torso, hips, neck, head, sleeves, forearms, hands, thighs, shins, feet) or add more with `rig.body({ extra: [ { ellipsoid: [0, 0.8, -0.12], radii: [0.12, 0.15, 0.08], color: '#6b4f3a' } ] })` (a backpack that bends with the body).
+- Joint values stay yours to set too: `motion` sets them each frame, so for a custom pose call `moves.stop()` first, or set joints `motion` doesn't drive.
+
+For other creatures and custom rigs, build the skeleton yourself. Two ways, both with `model()`:
 - **Smooth skin (best for organic characters and animals):** an invisible skeleton of parts with joints, plus one `skins` shape (a `blob` of the whole body) that bends at every joint like skin. Weights are automatic.
 - **Rigid segments:** each body part its own `blob` or shape on a joint (simpler; joints show as separate pieces, which suits robots and toys).
 
