@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { loft } from '../src/geometry/loft';
+import { lathe } from '../src/geometry/lathe';
+import { extrude } from '../src/geometry/extrude';
+import { sweep } from '../src/geometry/sweep';
+import { blob } from '../src/geometry/blob';
+import { profileFn } from '../src/geometry/profile';
+import type { Geometry } from '../src/geometry/geometry';
+
+/** Bounds, NaN check, and how many triangles face the way their vertex normals say (should be ~all). */
+function inspect(g: Geometry) {
+  const p = g.positions, n = g.normals, ix = g.indices;
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], p[i + k]); max[k] = Math.max(max[k], p[i + k]); }
+  let agree = 0, total = 0;
+  for (let t = 0; t < ix.length; t += 3) {
+    const [a, b, c] = [ix[t] * 3, ix[t + 1] * 3, ix[t + 2] * 3];
+    const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+    const f = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (Math.hypot(f[0], f[1], f[2]) < 1e-12) continue;
+    const vn = [n[a] + n[b] + n[c], n[a + 1] + n[b + 1] + n[c + 1], n[a + 2] + n[b + 2] + n[c + 2]];
+    total++;
+    if (f[0] * vn[0] + f[1] * vn[1] + f[2] * vn[2] > 0) agree++;
+  }
+  return { min, max, facing: agree / total, nan: [...p, ...n].some((v) => !Number.isFinite(v)), tris: total };
+}
+const near = (a: number, b: number, eps = 0.02) => expect(Math.abs(a - b)).toBeLessThan(eps);
+
+describe('profileFn', () => {
+  it('passes through points and does not overshoot', () => {
+    const f = profileFn([[0, 0], [1, 1], [2, 1], [3, 0]]);
+    near(f(1), 1, 1e-9); near(f(1.5), 1, 1e-9); // flat stays flat
+    for (let x = 0; x <= 3; x += 0.05) { expect(f(x)).toBeLessThanOrEqual(1 + 1e-9); expect(f(x)).toBeGreaterThanOrEqual(-1e-9); }
+  });
+  it('explains bad points', () => {
+    expect(() => profileFn([[0, 1], [1] as never])).toThrow(/\[position, value\]/);
+  });
+});
+
+describe('loft', () => {
+  it('builds a closed body to the profiles, facing outward', () => {
+    const g = loft({ from: -2, to: 2, top: [[-2, 0.9], [2, 0.7]], bottom: 0.3, width: 1.8, round: 0.1, roundFront: 0.3 });
+    const r = inspect(g);
+    expect(r.nan).toBe(false);
+    expect(r.facing).toBeGreaterThan(0.99);
+    near(r.min[0], -0.9); near(r.max[0], 0.9); near(r.min[1], 0.3); near(r.max[1], 0.9, 0.03); near(r.min[2], -2); near(r.max[2], 2);
+  });
+  it('makes ellipse sections and needs a length', () => {
+    const r = inspect(loft({ from: 0, to: 6, top: 1, bottom: -1, width: 2, section: 'ellipse', roundFront: 1, roundBack: 1 }));
+    expect(r.facing).toBeGreaterThan(0.99); expect(r.nan).toBe(false);
+    expect(() => loft({ top: 1, bottom: 0, width: 1 })).toThrow(/needs a length/);
+  });
+});
+
+describe('lathe', () => {
+  it('spins a profile into a capped solid, facing outward', () => {
+    const r = inspect(lathe([[0.3, 0], [0.3, 0.2], [0.2, 0.5]]));
+    expect(r.facing).toBeGreaterThan(0.99);
+    near(r.max[0], 0.3); near(r.max[1], 0.5); near(r.min[1], 0);
+  });
+  it('smooth mode keeps the end points', () => {
+    const r = inspect(lathe([[0, 0], [0.3, 0.1], [0.1, 0.6], [0, 0.7]], { smooth: true }));
+    near(r.min[1], 0); near(r.max[1], 0.7); expect(r.facing).toBeGreaterThan(0.98);
+  });
+});
+
+describe('extrude', () => {
+  const plate: [number, number][] = [[0, 0], [2, 0], [2, 0.5], [0, 0.5]];
+  it('thickens an outline centred on z, facing outward', () => {
+    const r = inspect(extrude(plate, { depth: 0.2 }));
+    expect(r.facing).toBeGreaterThan(0.99);
+    near(r.min[2], -0.1); near(r.max[2], 0.1); near(r.max[0], 2);
+  });
+  it('rounds corners and bevels, either winding', () => {
+    const r = inspect(extrude([...plate].reverse(), { depth: 0.3, corners: 0.15, bevel: 0.04 }));
+    expect(r.facing).toBeGreaterThan(0.98); expect(r.nan).toBe(false);
+    near(r.max[0], 2); near(r.min[1], 0);
+  });
+  it('handles concave outlines', () => {
+    const L: [number, number][] = [[0, 0], [1, 0], [1, 0.3], [0.3, 0.3], [0.3, 1], [0, 1]];
+    const r = inspect(extrude(L, { depth: 0.1 }));
+    expect(r.facing).toBeGreaterThan(0.99);
+  });
+});
+
+describe('sweep', () => {
+  it('makes a tapering capped tube along points', () => {
+    const r = inspect(sweep([[0, 0, 0], [0, 1, 0], [1, 2, 0]], { radius: [[0, 0.2], [1, 0.05]] }));
+    expect(r.facing).toBeGreaterThan(0.98); expect(r.nan).toBe(false);
+  });
+  it('carries a custom section', () => {
+    const r = inspect(sweep([[0, 0, 0], [0, 0, 3]], { section: [[-0.1, 0], [0.1, 0], [0.1, 0.2], [-0.1, 0.2]] }));
+    expect(r.facing).toBeGreaterThan(0.99);
+    near(r.max[1], 0.2); near(r.max[2], 3);
+  });
+});
+
+describe('blob', () => {
+  it('meshes a sphere at the right size, facing outward', () => {
+    const r = inspect(blob([{ sphere: [0, 1, 0], radius: 0.5 }], { detail: 0.02 }));
+    near(r.max[1], 1.5); near(r.min[1], 0.5); near(r.max[0], 0.5);
+    expect(r.facing).toBeGreaterThan(0.98);
+  });
+  it('blends, subtracts and rotates', () => {
+    const r = inspect(blob([
+      { capsule: [[0, 0, 0], [0, 1, 0]], radius: [0.2, 0.1] },
+      { ellipsoid: [0, 1.2, 0], radii: [0.3, 0.2, 0.2], rotation: [0, 0, 0.5] },
+      { box: [0.3, 0.3, 0], size: [0.3, 0.3, 0.3], round: 0.05 },
+      { sphere: [0, 1.2, 0.2], radius: 0.08, subtract: true },
+    ], { smooth: 0.08 }));
+    expect(r.nan).toBe(false); expect(r.facing).toBeGreaterThan(0.97); expect(r.tris).toBeGreaterThan(500);
+  });
+  it('needs something to add', () => {
+    expect(() => blob([{ sphere: [0, 0, 0], radius: 1, subtract: true }])).toThrow(/at least one/);
+  });
+});

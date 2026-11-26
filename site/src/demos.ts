@@ -3,13 +3,14 @@ export interface DemoMeta { title: string; blurb: string; tags: string[] }
 export type DemoModule = { default: (el: HTMLElement) => Promise<unknown> };
 
 export const HIDDEN: string[] = [];
-export const ORDER = ['hello', 'animation', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
+export const ORDER = ['hello', 'animation', 'shapes', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
 
 export const META: Record<string, DemoMeta> = {
   lighting: { title: "Lighting lab", blurb: "HDRIs with automatic sun extraction, contact-hardening soft shadows, color temperature and ambient occlusion. Drag the sliders.", tags: ["hdri", "pcss", "gtao", "kelvin"] },
   'area-lights': { title: "Area lights", blurb: "Glowing panels that cast soft shadows, a spot with a soft cone and a bulb with a real radius. Toggle and resize them.", tags: ["rect lights", "spot", "shadows"] },
   'many-lights': { title: "512 lights", blurb: "Hundreds of moving point lights, sorted into view-space clusters by a compute shader, so each pixel only shades nearby lights.", tags: ["clustered", "compute", "performance"] },
   animation: { title: "Animation", blurb: "Keyframes, eases, paths and camera rigs. Every motion is a function of time, so drag the timeline to any moment.", tags: ["keyframes", "paths", "camera", "seek"] },
+  shapes: { title: "Modelling shapes", blurb: "Loft a body from profiles, spin a lathe outline, extrude a flat outline, sweep along a path, and blend solids into a smooth blob.", tags: ["loft", "lathe", "extrude", "sweep", "blob"] },
   hello: { title: "Hello, light", blurb: "Three objects and zero lighting code. Studio light, soft shadows and the floor are on by default.", tags: ["basics"] },
   shaders: { title: "Shader graphs", blurb: "Noise displacement and a cosine palette, written as typed TypeScript expressions and compiled to WGSL.", tags: ["shaders", "node graphs", "wgsl"] },
   materials: { title: "Materials", blurb: "Roughness across, metalness down, then the ready-made looks: car paint, ceramic, gold, chrome.", tags: ["materials", "pbr"] },
