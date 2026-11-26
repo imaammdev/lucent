@@ -60,7 +60,8 @@ fn sky(d: vec3f) -> vec3f {
     let uv = vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
     return textureSampleLevel(hdri, samp, uv, 0.0).rgb * bake.params.y;
   }
-  let up = pow(saturate(d.y), 0.55);
+  // horizon.w: how far the horizon colour reaches up (smaller keeps it in a band near the horizon).
+  let up = pow(saturate(d.y), select(0.55, bake.horizon.w, bake.horizon.w > 0.0));
   var col = mix(bake.horizon.rgb, bake.zenith.rgb, up);
   let down = saturate(-d.y * 5.0);
   return mix(col, bake.nadir.rgb, sqrt(down));
@@ -333,7 +334,7 @@ export class IBL {
   private bake(env: Environment) {
     const d = this.device;
     const data = new Float32Array(16 + MAX_SOFTBOXES * 12);
-    data.set([env.zenith.r, env.zenith.g, env.zenith.b, 0, env.horizon.r, env.horizon.g, env.horizon.b, 0, env.nadir.r, env.nadir.g, env.nadir.b, 0]);
+    data.set([env.zenith.r, env.zenith.g, env.zenith.b, 0, env.horizon.r, env.horizon.g, env.horizon.b, env.horizonHeight, env.nadir.r, env.nadir.g, env.nadir.b, 0]);
     data.set([env.hdri ? 1 : 0, env.hdriIntensity, env.softboxes.length, env.diffuseClamp], 12);
     env.softboxes.forEach((b, i) => {
       data.set([...b.dir, b.size[0], b.color.r, b.color.g, b.color.b, b.size[1], b.softness, b.key ? 1 : 0, 0, 0], 16 + i * 12);

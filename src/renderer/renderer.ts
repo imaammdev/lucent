@@ -403,7 +403,7 @@ export class Renderer {
     else if (bg === 'transparent') f.set([0, 0, 0, 2], 92);
     else f.set([bg.r, bg.g, bg.b, 1], 92);
     const g = scene.ground;
-    f.set([scene.backgroundBlur, scene.backgroundIntensity, g.y, g.enabled ? g.radius : 0], 96);
+    f.set([scene.backgroundBlur ?? env.backgroundBlur, scene.backgroundIntensity, g.y, g.enabled ? g.radius : 0], 96);
     const gc = g.color ?? env.ground;
     f.set([gc.r, gc.g, gc.b, g.roughness], 100);
     const fc = scene.fog.color ?? env.horizon;
@@ -415,7 +415,7 @@ export class Renderer {
     u.set([CLUSTER.x, CLUSTER.y, CLUSTER.z, CLUSTER.max], 112);
     u.set([this.lights.dirCount, this.lights.total, this.ao.enabled ? 1 : 0, 0], 116);
     f.set(this.lights.cascades, 120);
-    f.set([this.ao.intensity, 0, 0, 0], 124);
+    f.set([this.ao.intensity, env.sweep, 0, 0], 124);
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
   }
 

@@ -38,7 +38,7 @@ export interface AppOptions extends PostOptions {
   /** Ground-truth ambient occlusion. Default on. */
   ao?: boolean | AOOptions;
   background?: 'environment' | 'transparent' | ColorInput;
-  /** 0 = sharp environment, 1 = a smooth gradient. Default 0.55. */
+  /** 0 = sharp environment, 1 = a smooth gradient. Default: the environment's (0.55 studio, sharp outdoors). */
   backgroundBlur?: number;
   ground?: boolean | GroundOptions;
   fog?: FogOptions;

@@ -20,7 +20,7 @@ struct Frame {
   clusterDims: vec4u,  // x, y, z, max lights per cluster
   counts: vec4u,       // directional lights, total lights, ao on, -
   cascades: vec4f,     // cascade far distances (view depth)
-  aoParams: vec4f,     // ao intensity, -, -, -
+  aoParams: vec4f,     // ao intensity, floor-to-sky sweep height (dir.y), -, -
 }
 struct Light {
   position: vec3f, kind: u32,      // 0 directional, 1 point, 2 spot, 3 rect
@@ -120,8 +120,10 @@ fn lc_background(dir: vec3f) -> vec3f {
   if (frame.bg.w > 0.5) { return frame.bg.rgb; }
   let sky = lc_envRadiance(dir, frame.bgParams.x) * frame.bgParams.y * frame.env.x;
   if (frame.bgParams.w <= 0.0) { return sky; }
-  // With a floor, the backdrop is a seamless studio sweep: floor color below, curving up into the sky.
-  let t = smoothstep(-0.05, 0.6, dir.y);
+  // With a floor, the backdrop blends from floor color into the sky: a tall studio sweep, or a near-flat
+  // horizon outdoors (the environment's sweep height, in dir.y).
+  let sweep = max(frame.aoParams.y, 0.01);
+  let t = smoothstep(-0.08 * sweep, sweep, dir.y);
   return mix(lc_groundLit(), sky, t * t * (3.0 - 2.0 * t));
 }
 

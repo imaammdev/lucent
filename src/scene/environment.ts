@@ -33,6 +33,10 @@ export interface EnvironmentOptions {
   zenith: ColorInput;
   /** Color at the horizon. */
   horizon: ColorInput;
+  /** How far the horizon colour reaches up the sky, 0..1: 0.55 is a wide soft blend, 0.3 a band near the horizon (sunsets). */
+  horizonHeight?: number;
+  /** Default background blur for this environment, 0..1 (sharp skies outdoors, soft studio backdrops). */
+  backgroundBlur?: number;
   /** Color below the horizon. */
   nadir: ColorInput;
   /** Light panels added on top of the sky or HDRI (up to 8). */
@@ -49,6 +53,11 @@ export interface EnvironmentOptions {
   sunAngle: number;
   /** Color of the built-in ground. */
   ground: ColorInput;
+  /**
+   * How high the floor colour sweeps up into the sky behind objects, as the sine of an angle above the
+   * horizon: 0.6 is a studio backdrop, 0.03 an outdoor horizon with sky above it.
+   */
+  sweep: number;
 }
 
 export type EnvironmentPreset = 'studio' | 'sunset' | 'neon' | 'overcast' | 'midnight';
@@ -71,21 +80,26 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunIntensity: 3.4,
     sunAngle: 4,
     ground: '#c4c4c8',
+    sweep: 0.6,
   },
   sunset: {
-    zenith: '#2c3d6e',
-    horizon: '#ff9a62',
-    nadir: '#3a2a2a',
+    zenith: '#3f6fc0',
+    horizon: '#ffad6b',
+    horizonHeight: 0.28,
+    nadir: '#3a3a40',
     intensity: 1,
     softboxes: [
-      { direction: [1, 0.35, -0.6], size: [0.05, 0.05], color: '#ffb36b', intensity: 120, softness: 0.3, key: true },
-      { direction: [1, 0.15, -0.6], size: [0.9, 0.18], color: '#ff8a50', intensity: 2.5, softness: 0.8 },
+      { direction: [1, 0.3, -0.6], size: [0.05, 0.05], color: '#ffc08a', intensity: 110, softness: 0.3, key: true },
+      { direction: [1, 0.12, -0.6], size: [0.9, 0.16], color: '#ffa070', intensity: 2.2, softness: 0.8 },
+      { direction: [-0.6, 0.8, 0.5], size: [1.2, 0.8], color: '#8fb0e8', intensity: 0.9, softness: 1 },
     ],
-    sunDirection: [1, 0.35, -0.6],
-    sunColor: '#ffb27a',
-    sunIntensity: 3.5,
+    sunDirection: [1, 0.3, -0.6],
+    sunColor: '#ffcfa3',
+    sunIntensity: 3.4,
     sunAngle: 1.2,
-    ground: '#8a6a60',
+    ground: '#9c9282',
+    sweep: 0.035,
+    backgroundBlur: 0.04,
   },
   neon: {
     zenith: '#0a0a14',
@@ -102,6 +116,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunIntensity: 0.9,
     sunAngle: 6,
     ground: '#1c1a24',
+    sweep: 0.6,
   },
   overcast: {
     zenith: '#d4d6da',
@@ -113,7 +128,9 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunColor: '#ffffff',
     sunIntensity: 1.6,
     sunAngle: 14,
-    ground: '#dcdde0',
+    ground: '#9a9d97',
+    sweep: 0.035,
+    backgroundBlur: 0.04,
   },
   midnight: {
     zenith: '#05070d',
@@ -129,6 +146,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunIntensity: 1.4,
     sunAngle: 3,
     ground: '#0d1018',
+    sweep: 0.6,
   },
 };
 
@@ -149,6 +167,9 @@ export class Environment {
   sunIntensity = 1;
   sunAngle = 3;
   ground = new Color();
+  sweep = 0.6;
+  horizonHeight = 0.55;
+  backgroundBlur = 0.55;
   /**
    * HDRI pixels brighter than this (luminance) are left out of the diffuse
    * lighting because the extracted sun light provides them, with shadows.
@@ -188,6 +209,9 @@ export class Environment {
     this.sunIntensity = o.sunIntensity;
     this.sunAngle = o.sunAngle;
     this.ground = Color.from(o.ground);
+    this.sweep = o.sweep;
+    this.horizonHeight = o.horizonHeight ?? 0.55;
+    this.backgroundBlur = o.backgroundBlur ?? 0.55;
     this.diffuseClamp = 0;
     // HDRI without an explicit sun: extract the dominant light so it casts real shadows.
     const explicitSun = typeof source !== 'string' && source.sunDirection !== undefined;

@@ -23,8 +23,8 @@ export class Scene extends Node {
   environment: Environment;
   /** 'environment' shows the (blurred) environment; or a solid color; or 'transparent'. */
   background: 'environment' | 'transparent' | Color = 'environment';
-  /** How blurred the environment looks as a background, 0..1. */
-  backgroundBlur = 0.55;
+  /** How blurred the environment looks as a background, 0..1. `null` uses the environment's own default. */
+  backgroundBlur: number | null = null;
   backgroundIntensity = 1;
   /** A soft floor that receives shadows and fades into the background. */
   ground: Required<Omit<GroundOptions, 'color'>> & { color: Color | null; enabled: boolean } = {

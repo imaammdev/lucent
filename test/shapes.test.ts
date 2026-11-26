@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loft } from '../src/geometry/loft';
 import { lathe } from '../src/geometry/lathe';
-import { extrude } from '../src/geometry/extrude';
+import { extrude, circle, rect } from '../src/geometry/extrude';
 import { sweep } from '../src/geometry/sweep';
 import { blob } from '../src/geometry/blob';
 import { profileFn } from '../src/geometry/profile';
@@ -112,5 +112,43 @@ describe('blob', () => {
   });
   it('needs something to add', () => {
     expect(() => blob([{ sphere: [0, 0, 0], radius: 1, subtract: true }])).toThrow(/at least one/);
+  });
+});
+
+describe('extrude holes', () => {
+  /** Area of front-facing cap triangles, and whether any covers point (x, y). */
+  const cap = (g: Geometry, x: number, y: number) => {
+    const p = g.positions, n = g.normals, ix = g.indices;
+    let area = 0, covers = false;
+    for (let t = 0; t < ix.length; t += 3) {
+      const [a, b, c] = [ix[t] * 3, ix[t + 1] * 3, ix[t + 2] * 3];
+      if (n[a + 2] < 0.99 || n[b + 2] < 0.99 || n[c + 2] < 0.99) continue;
+      const ax = p[a], ay = p[a + 1], bx = p[b], by = p[b + 1], cx = p[c], cy = p[c + 1];
+      const s = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2;
+      area += s;
+      const d1 = (bx - ax) * (y - ay) - (by - ay) * (x - ax), d2 = (cx - bx) * (y - by) - (cy - by) * (x - bx), d3 = (ax - cx) * (y - cy) - (ay - cy) * (x - cx);
+      if ((d1 > 0 && d2 > 0 && d3 > 0) || (d1 < 0 && d2 < 0 && d3 < 0)) covers = true;
+    }
+    return { area, covers };
+  };
+  it('cuts round holes: cap area is the disc minus the holes, nothing covers a hole', () => {
+    const g = extrude(circle(0.3, [0, 0], 64), { depth: 0.05, holes: [circle(0.05, [0, 0], 32), circle(0.04, [0.18, 0], 32)] });
+    const r = inspect(g);
+    expect(r.facing).toBeGreaterThan(0.99); expect(r.nan).toBe(false);
+    const c = cap(g, 0, 0);
+    near(c.area, Math.PI * (0.09 - 0.0025 - 0.0016), 0.004);
+    expect(c.covers).toBe(false);
+    expect(cap(g, 0.18, 0).covers).toBe(false);
+    expect(cap(g, -0.15, 0.1).covers).toBe(true);
+  });
+  it('a window frame: rectangle with a rounded rectangular hole, bevelled', () => {
+    const g = extrude(rect(1, 0.8), { depth: 0.08, bevel: 0.01, holes: [rect(0.7, 0.5, [0, 0], 0.05)] });
+    const r = inspect(g);
+    expect(r.facing).toBeGreaterThan(0.98); expect(r.nan).toBe(false);
+    expect(cap(g, 0, 0).covers).toBe(false);
+    expect(cap(g, 0.45, 0).covers).toBe(true);
+  });
+  it('rejects a hole outside the outline', () => {
+    expect(() => extrude(rect(1, 1), { holes: [circle(0.1, [3, 0])] })).toThrow(/not inside/);
   });
 });
