@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Docs · Lucent</title>
+  <meta name="theme-color" content="#09090d" />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
+  <link rel="stylesheet" href="/src/site.css" />
+</head>
+<body data-page="docs">
+  <div class="wrap">
+    <div class="page-head">
+      <span class="eyebrow">Documentation · v0.1</span>
+      <h1>Everything in <em class="grad-text">one page.</em></h1>
+      <p>Lucent is small enough to read top to bottom. Start with Install and createApp, and dip into the rest when you need it.</p>
+    </div>
+    <div class="docs-layout">
+      <nav class="docs-nav" id="docs-nav">
+        <span class="group">Start</span>
+        <a href="#install">Install</a>
+        <a href="#create-app">createApp</a>
+        <a href="#scene">Scene graph</a>
+        <span class="group">Build</span>
+        <a href="#geometry">Geometry</a>
+        <a href="#materials">Materials</a>
+        <a href="#shaders">Shader graphs</a>
+        <a href="#signals">Signals</a>
+        <a href="#lighting">Lighting</a>
+        <span class="group">More</span>
+        <a href="#instancing">Instancing</a>
+        <a href="#events">Pointer events</a>
+        <a href="#gltf">glTF models</a>
+        <a href="#textures">Textures</a>
+        <a href="#renderer">Renderer & post</a>
+        <a href="#support">Browser support</a>
+      </nav>
+
+      <article class="prose">
+        <h2 id="install">Install</h2>
+        <pre class="code" data-lang="ts">npm i lucent3d</pre>
+        <p>Lucent is ES modules only with no runtime dependencies. Shader helpers live in a second entry point, <code>lucent3d/shader</code>, so apps that don't use them never load them.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, sphere, standard } from 'lucent3d'
+import { noise, position } from 'lucent3d/shader'</pre>
+
+        <h2 id="create-app">createApp</h2>
+        <p><code>createApp(target, options?)</code> takes a canvas, a container element (a canvas is created to fill it) or a CSS selector. It sets up the renderer, a scene, a camera, orbit controls, a key light and the frame loop, then resolves to an <code>App</code>.</p>
+<pre class="code" data-lang="ts">const app = await createApp('#app', {
+  environment: 'studio',          // 'studio' | 'sunset' | 'neon' | 'overcast' | 'midnight' | custom
+  camera: { position: [3, 2, 4.5], target: [0, 0.5, 0], fov: 40 },
+  controls: { autoRotate: 10 },   // or false
+  bloom: { strength: 0.08 },      // or false
+})</pre>
+        <table>
+          <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+          <tr><td><code>environment</code></td><td><code>'studio'</code></td><td>Reflections, ambient light, key light direction and floor color.</td></tr>
+          <tr><td><code>background</code></td><td><code>'environment'</code></td><td>The blurred environment, a color, or <code>'transparent'</code> (the floor becomes a shadow catcher).</td></tr>
+          <tr><td><code>backgroundBlur</code></td><td><code>0.55</code></td><td>0 shows the environment sharp; 1 is a smooth gradient.</td></tr>
+          <tr><td><code>ground</code></td><td><code>true</code></td><td>A floor that receives shadows and fades into the backdrop. Pass <code>{ y, color, radius, roughness }</code> or <code>false</code>.</td></tr>
+          <tr><td><code>sun</code></td><td><code>true</code></td><td>A directional key light with soft shadows, matched to the environment. Pass <code>{ intensity, color, direction, softness, mapSize, castShadow }</code>.</td></tr>
+          <tr><td><code>fog</code></td><td>off</td><td><code>{ density, color? }</code> exponential fog toward the horizon color.</td></tr>
+          <tr><td><code>toneMapping</code></td><td><code>'neutral'</code></td><td><code>'neutral'</code> (Khronos PBR Neutral), <code>'agx'</code>, <code>'aces'</code> or <code>'none'</code>.</td></tr>
+          <tr><td><code>exposure</code></td><td><code>1</code></td><td>Brightness multiplier before tone mapping.</td></tr>
+          <tr><td><code>bloom</code></td><td><code>true</code></td><td><code>{ strength, radius }</code> or <code>false</code>.</td></tr>
+          <tr><td><code>vignette</code>, <code>grain</code></td><td><code>0.18</code>, <code>0.35</code></td><td>Corner darkening and film grain (the grain also removes banding).</td></tr>
+          <tr><td><code>pixelRatio</code></td><td><code>2</code></td><td>Upper limit on devicePixelRatio.</td></tr>
+          <tr><td><code>samples</code></td><td><code>4</code></td><td>MSAA sample count: 4 or 1.</td></tr>
+          <tr><td><code>pauseWhenHidden</code></td><td><code>true</code></td><td>Stop rendering while the canvas is scrolled out of view.</td></tr>
+        </table>
+        <h3>The App</h3>
+        <table>
+          <tr><th>Member</th><th>What it is</th></tr>
+          <tr><td><code>app.add(...nodes)</code></td><td>Add to the scene. Returns the first node.</td></tr>
+          <tr><td><code>app.time</code></td><td>A signal of seconds since start. Read it in reactive props to animate.</td></tr>
+          <tr><td><code>app.onFrame(fn)</code></td><td>Runs every frame with <code>{ time, dt, frame }</code>. Returns an unsubscribe function.</td></tr>
+          <tr><td><code>app.setEnvironment(p)</code></td><td>Swap the lighting preset; the automatic sun follows.</td></tr>
+          <tr><td><code>app.pickAt(x, y)</code></td><td>The nearest mesh under a point in client pixels.</td></tr>
+          <tr><td><code>app.scene</code>, <code>.camera</code>, <code>.renderer</code>, <code>.controls</code>, <code>.sun</code></td><td>The parts, for full control.</td></tr>
+          <tr><td><code>app.stop()</code>, <code>app.start()</code>, <code>app.dispose()</code></td><td>Lifecycle.</td></tr>
+        </table>
+
+        <h2 id="scene">Scene graph</h2>
+        <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>
+        <h3>Declarative</h3>
+<pre class="code" data-lang="ts">import { group, mesh, sphere, roundedBox, standard } from 'lucent3d'
+
+const robot = group({ position: [0, 0, 0] },
+  mesh({ geometry: roundedBox(1, 1.2, 0.6, 0.1), position: [0, 0.6, 0] }),
+  mesh({ geometry: sphere(0.3), position: [0, 1.55, 0], material: standard({ color: '#ffd23f' }) }),
+)
+app.add(robot)</pre>
+        <h3>Imperative</h3>
+<pre class="code" data-lang="ts">import { Mesh, Group, sphere, standard } from 'lucent3d'
+
+const ball = new Mesh(sphere(0.5), standard({ color: 'tomato' }))
+ball.position = [0, 0.5, 0]
+ball.onFrame = (self, { dt }) => { self.rotation[1] += dt }
+app.scene.add(ball)</pre>
+        <p>Every declarative prop accepts a value, a signal, or a getter function, and <code>onFrame(self, info)</code> runs each frame. <code>ref</code> hands you the created node.</p>
+
+        <h2 id="geometry">Geometry</h2>
+        <table>
+          <tr><th>Function</th><th>Notes</th></tr>
+          <tr><td><code>roundedBox(w, h, d, radius, segments)</code></td><td>Rounded edges catch highlights. The one to reach for.</td></tr>
+          <tr><td><code>box(w, h, d)</code></td><td>Sharp-edged box.</td></tr>
+          <tr><td><code>sphere(r, wSeg, hSeg)</code></td><td>UV sphere.</td></tr>
+          <tr><td><code>icosphere(r, detail)</code></td><td>Evenly spaced triangles, best for displacement.</td></tr>
+          <tr><td><code>plane(w, d, segments)</code></td><td>Flat on the XZ floor, facing up.</td></tr>
+          <tr><td><code>cylinder(rTop, rBottom, h, seg)</code></td><td>Set one radius to 0 for a cone.</td></tr>
+          <tr><td><code>torus(R, r)</code>, <code>torusKnot(R, r)</code></td><td>Classics.</td></tr>
+        </table>
+        <p>For custom shapes, use <code>new Geometry(positions, normals, uvs, indices)</code>, or <code>GeometryBuilder</code> and <code>computeNormals</code>.</p>
+
+        <h2 id="materials">Materials</h2>
+<pre class="code" data-lang="ts">standard({
+  color: '#3b6cff',     // hex, hsl(), names, [r,g,b] linear, a Color, a signal, or a shader graph
+  roughness: 0.4,       // 0 mirror → 1 matte
+  metalness: 0,         // 0 dielectric → 1 metal
+  clearcoat: 1,         // lacquer layer
+  clearcoatRoughness: 0.03,
+  emissive: '#ff2e88', emissiveIntensity: 4,  // glows with bloom
+  opacity: 0.5, transparent: true,
+  side: 'double',
+  map, normalMap, metalRoughnessMap, emissiveMap,
+  flatShading: true,
+})</pre>
+        <p><code>unlit({ color })</code> ignores lighting; colors brighter than 1 glow under bloom. Ready-made looks save tuning time:</p>
+<pre class="code" data-lang="ts">looks.plastic('#e8e8e8')  looks.matte()  looks.metal()  looks.brushed()  looks.chrome()
+looks.gold()  looks.carPaint('#c4002b')  looks.ceramic()  looks.glow('#ff2e88', 6)</pre>
+
+        <h2 id="shaders">Shader graphs</h2>
+        <p>Material slots take shader expressions as well as constants. Expressions are typed TypeScript values. Lucent compiles them to WGSL, shares repeated nodes as one <code>let</code>, and rejects type mistakes such as adding a <code>vec2f</code> to a <code>vec3f</code> when you build the graph, not at draw time.</p>
+<pre class="code" data-lang="ts">import { noise, position, time, uniform, mix, color, smoothstep } from 'lucent3d/shader'
+
+const wave = noise(position.mul(2).add(time.mul(0.3)))
+standard({
+  color: mix(color('#1d4ed8'), color('#ff2e88'), smoothstep(-0.5, 0.5, wave)),
+  displacement: wave.mul(uniform(amount)),   // amount = signal(0.2)
+})</pre>
+        <h3>Slots</h3>
+        <table>
+          <tr><th>Slot</th><th>Type</th><th>Stage</th></tr>
+          <tr><td><code>color</code>, <code>emissive</code></td><td>vec3</td><td>fragment</td></tr>
+          <tr><td><code>roughness</code>, <code>metalness</code>, <code>opacity</code></td><td>f32</td><td>fragment</td></tr>
+          <tr><td><code>displacement</code></td><td>f32, along the normal</td><td>vertex (normals are rebuilt for you)</td></tr>
+        </table>
+        <h3>Inputs</h3>
+        <p><code>uv</code>, <code>position</code> (object space), <code>normal</code> (object space in displacement, world space elsewhere), <code>worldPosition</code>, <code>viewDir</code>, <code>time</code>, <code>instanceIndex</code>, <code>instanceColor</code>, <code>screenUV</code>.</p>
+        <h3>Functions</h3>
+        <p>Constructors: <code>float</code>, <code>vec2</code>, <code>vec3</code>, <code>vec4</code>, <code>color</code>, <code>uniform</code>. Math: <code>sin cos tan abs fract floor sqrt exp sign saturate normalize length distance dot cross pow min max step clamp mix smoothstep</code>. Patterns: <code>noise</code> (simplex), <code>fbm</code>, <code>voronoi</code>, <code>palette</code> (cosine gradients), <code>fresnel</code>.</p>
+        <p>Every expression also chains: <code>.add .sub .mul .div .neg .sin .cos .abs .fract .pow .min .max .clamp .mix .remap .length .dot .normalize .saturate</code>, plus swizzles <code>.x .y .z .w .xy .xz .xyz .rgb</code>.</p>
+        <p class="note"><b>Uniforms</b> take a number, array, color or a signal of one, and update every frame with no shader rebuild. A material can use up to 8.</p>
+
+        <h2 id="signals">Signals</h2>
+<pre class="code" data-lang="ts">import { signal, computed, effect, batch } from 'lucent3d'
+
+const hue = signal(0.9)
+const tint = computed(() => hsl(hue.value, 0.8, 0.6))
+
+mesh({ geometry, material: standard({ color: tint }) })   // follows hue
+hue.value = 0.3                                            // the material updates
+
+effect(() => console.log(hue.value))   // re-runs on change; returns a dispose function
+batch(() => { a.value = 1; b.value = 2 })   // effects run once</pre>
+        <p>Props read signals when you pass the signal itself or a getter (<code>() =&gt; ...</code>). Getters can read several signals at once, including <code>app.time</code>.</p>
+
+        <h2 id="lighting">Lighting</h2>
+        <p>Light comes from the environment, which is analytic: a sky gradient plus up to four rectangular softboxes, blurred by roughness. It needs no HDR files, so it loads instantly and stays sharp in reflections. Define your own:</p>
+<pre class="code" data-lang="ts">app.setEnvironment({
+  zenith: '#0a0a14', horizon: '#1a1030', nadir: '#07070c', ground: '#1c1a24',
+  softboxes: [{ direction: [-1, 0.6, 0.8], size: [0.08, 0.9], color: '#ff2e88', intensity: 14 }],
+  sunDirection: [0.3, 1.5, 0.6], sunColor: '#b9a8ff', sunIntensity: 0.6, intensity: 1,
+})</pre>
+        <p>Add <code>sun()</code> (directional, soft shadows) and <code>pointLight()</code> (up to 8) as nodes. The first directional light in the scene casts the shadows; its frustum is fitted to your shadow casters each frame.</p>
+
+        <h2 id="instancing">Instancing</h2>
+<pre class="code" data-lang="ts">instanced({
+  geometry: roundedBox(0.2, 0.2, 0.2, 0.04),
+  count: 10_000,
+  animate: true,                       // re-run each() every frame
+  each: (i, { time }) => ({
+    position: [i % 100 - 50, Math.sin(time + i) * 0.5, Math.floor(i / 100) - 50],
+    color: hsl(i / 10_000, 0.7, 0.55),
+  }),
+})</pre>
+        <p>Or call <code>setTransformAt(i, position, rotation, scale)</code> and <code>setColorAt(i, color)</code> on an <code>InstancedMesh</code>. All instances go out in a single draw call.</p>
+
+        <h2 id="events">Pointer events</h2>
+<pre class="code" data-lang="ts">mesh({
+  geometry: sphere(0.5),
+  onClick: (hit) => console.log(hit.point, hit.instance),
+  onPointerEnter: () => (hovered.value = true),
+  onPointerLeave: () => (hovered.value = false),
+})</pre>
+        <p>Hits are ray-cast against triangles, once per frame, and only for meshes that have handlers. The cursor turns into a pointer over clickable meshes. Instanced meshes report <code>hit.instance</code>.</p>
+
+        <h2 id="gltf">glTF models</h2>
+<pre class="code" data-lang="ts">import { loadGLTF, fitToGround } from 'lucent3d'
+
+const { scene, meshes, materials } = await loadGLTF('/models/BoomBox.glb')
+app.add(fitToGround(scene, 1.6))   // largest side 1.6, standing on y = 0</pre>
+        <p>Supported: GLB and glTF (embedded or external buffers), the node hierarchy, PBR metallic-roughness with base color, normal, metal-roughness, occlusion (when packed with metal-roughness) and emissive maps, <code>KHR_materials_emissive_strength</code>, and alpha blend. Not yet supported: Draco and meshopt compression, skinning, morph targets, animation.</p>
+
+        <h2 id="textures">Textures</h2>
+<pre class="code" data-lang="ts">const wood = await loadTexture('/wood.jpg', { repeat: [4, 4] })
+const grid = checkerTexture('#eee', '#ccc', 8)
+const label = canvasTexture(512, 512, (ctx) => { ctx.fillText('Hi', 20, 40) })</pre>
+        <p>Options: <code>srgb</code> (default true; turn it off for data maps), <code>wrap</code>, <code>mipmaps</code>, <code>nearest</code> and <code>repeat</code>. Mipmaps are generated on the GPU.</p>
+
+        <h2 id="renderer">Renderer & post</h2>
+        <p>Use <code>Renderer</code> directly to own the loop:</p>
+<pre class="code" data-lang="ts">import { Renderer, Scene, PerspectiveCamera } from 'lucent3d'
+
+const renderer = await Renderer.create({ canvas })
+const scene = new Scene('studio'), camera = new PerspectiveCamera()
+renderer.post.toneMapping = 'agx'
+function frame(t) { renderer.render(scene, camera, t / 1000); requestAnimationFrame(frame) }
+requestAnimationFrame(frame)</pre>
+        <p>A frame is a shadow pass, then an MSAA HDR pass (background, opaque, ground, transparent sorted back to front), then a bloom mip chain, then one composite pass that applies tone mapping, vignette and grain. <code>renderer.info</code> reports draw calls, triangles and CPU time.</p>
+
+        <h2 id="support">Browser support</h2>
+        <p>Lucent needs WebGPU: Chrome and Edge 113+, Safari 26+, and Firefox 141+ on Windows. There is no WebGL fallback by design. When WebGPU is missing, <code>createApp</code> shows a short message in the container and rejects with <code>WebGPUUnsupportedError</code>. Check ahead with <code>isWebGPUSupported()</code>.</p>
+      </article>
+    </div>
+  </div>
+  <script type="module" src="/src/chrome.ts"></script>
+  <script type="module">
+    const links = [...document.querySelectorAll('#docs-nav a')];
+    const io = new IntersectionObserver((es) => {
+      for (const e of es) if (e.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.hash === '#' + e.target.id));
+    }, { rootMargin: '-20% 0px -70% 0px' });
+    document.querySelectorAll('.prose h2[id]').forEach((h) => io.observe(h));
+    document.body.dataset.ready = '1';
+  </script>
+</body>
+</html>

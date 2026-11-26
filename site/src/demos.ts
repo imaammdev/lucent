@@ -1,0 +1,20 @@
+// Registry of demo modules, their source text, and their metadata.
+export interface DemoMeta { title: string; blurb: string; tags: string[] }
+export type DemoModule = { default: (el: HTMLElement) => Promise<unknown> };
+
+export const ORDER = ['hello',  'shaders',  'materials',  'instances',  'reactive',  'interaction',  'environments',  'model'];
+
+export const META: Record<string, DemoMeta> = {
+  hello: { title: "Hello, light", blurb: "Three objects and zero lighting code. Studio light, soft shadows and the floor are on by default.", tags: ["basics"] },
+  shaders: { title: "Shader graphs", blurb: "Noise displacement and a cosine palette, written as typed TypeScript expressions and compiled to WGSL.", tags: ["shaders", "node graphs", "wgsl"] },
+  materials: { title: "Materials", blurb: "Roughness across, metalness down, then the ready-made looks: car paint, ceramic, gold, chrome.", tags: ["materials", "pbr"] },
+  instances: { title: "Instances", blurb: "6,400 rounded boxes in one draw call, each moved and tinted every frame. Hover one.", tags: ["performance", "instancing", "picking"] },
+  reactive: { title: "Reactive props", blurb: "Sliders write to signals; props read them. Change a value and only what depends on it updates.", tags: ["signals", "ui"] },
+  interaction: { title: "Pointer events", blurb: "onClick, onPointerEnter and onPointerLeave on meshes, with signals for state. Click the shapes.", tags: ["interaction", "picking", "signals"] },
+  environments: { title: "Environments", blurb: "Studio, sunset, neon, overcast, midnight. Each preset sets reflections, ambient light, the key light and the floor.", tags: ["lighting", "environment"] },
+  model: { title: "glTF model", blurb: "A GLB with base color, normal, metal-roughness and emissive maps, sized to the floor in one call. Model: BoomBox (Khronos, CC0).", tags: ["gltf", "textures"] },
+};
+
+export const modules = import.meta.glob<DemoModule>('../examples/demos/*.ts');
+export const sources = import.meta.glob<string>('../examples/demos/*.ts', { query: '?raw', import: 'default' });
+export const path = (name: string) => `../examples/demos/${name}.ts`;

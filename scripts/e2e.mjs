@@ -1,0 +1,73 @@
+// Functional checks of the demos and site in headless Chrome (WebGPU).
+import { chromium } from 'playwright';
+const base = process.env.BASE || 'http://localhost:2224';
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan'] });
+let fails = 0;
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${detail}`); if (!ok) fails++; };
+async function open(url) {
+  const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(base + url);
+  await p.waitForFunction(() => document.body.dataset.ready, null, { timeout: 30000 });
+  await p.waitForTimeout(800);
+  return { p, errors };
+}
+
+{ // click a mesh → its hue signal changes the material color
+  const { p, errors } = await open('/examples/view.html?d=interaction');
+  const color = () => p.evaluate(() => { const m = __app.scene.children.find((c) => c.geometry && c.position[0] === 0); return [m.material.color.r, m.material.color.g, m.material.color.b].map((v) => v.toFixed(3)).join(','); });
+  const before = await color();
+  const hover = await p.evaluate(() => { const h = __app.pickAt(innerWidth / 2, innerHeight / 2 + 20); return h ? h.object.position[0] : null; });
+  check('picking finds the middle shape', hover === 0, `x=${hover}`);
+  await p.mouse.move(640, 420); await p.waitForTimeout(400);
+  const cursor = await p.evaluate(() => __app.canvas.style.cursor);
+  check('hover sets pointer cursor', cursor === 'pointer', cursor);
+  await p.mouse.click(640, 420); await p.waitForTimeout(300);
+  const after = await color();
+  check('click changes color', before !== after, `${before} → ${after}`);
+  check('no errors (interaction)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // slider writes a signal → mesh count updates
+  const { p, errors } = await open('/examples/view.html?d=reactive');
+  const count = () => p.evaluate(() => __app.scene.children.find((c) => c.children.length && !c.geometry).children.length);
+  const before = await count();
+  await p.evaluate(() => { const r = document.querySelectorAll('.demo-panel input')[2]; r.value = '8'; r.dispatchEvent(new Event('input')); });
+  await p.waitForTimeout(200);
+  check('count slider rebuilds the row', before === 5 && (await count()) === 8, `${before} → ${await count()}`);
+  check('no errors (reactive)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // environment tabs
+  const { p, errors } = await open('/examples/view.html?d=environments');
+  await p.click('.demo-tabs button:nth-child(3)');
+  await p.waitForTimeout(300);
+  const env = await p.evaluate(() => __app.scene.environment.softboxes.length + ':' + __app.sun.intensity);
+  check('neon tab swaps environment and sun', env === '3:0.6', env);
+  check('no errors (environments)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // orbit drag moves the camera
+  const { p, errors } = await open('/examples/view.html?d=hello');
+  const pos = () => p.evaluate(() => __app.camera.position.map((v) => v.toFixed(2)).join(','));
+  const before = await pos();
+  await p.mouse.move(640, 400); await p.mouse.down(); await p.mouse.move(800, 380, { steps: 8 }); await p.mouse.up();
+  await p.waitForTimeout(600);
+  check('drag orbits the camera', before !== (await pos()), `${before} → ${await pos()}`);
+  check('no errors (hello)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // home: WGSL tab and all three canvases alive
+  const { p, errors } = await open('/');
+  await p.click('[data-tab="wgsl"]');
+  const wgsl = await p.evaluate(() => document.getElementById('shader-wgsl').textContent);
+  check('WGSL tab shows generated code', wgsl.includes('fn lc_displace') && wgsl.includes('lc_snoise'), `${wgsl.length} chars`);
+  const apps = await p.evaluate(() => __apps.filter(Boolean).length);
+  check('home has 3 live canvases', apps === 3, String(apps));
+  check('no errors (home)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+await b.close();
+process.exit(fails ? 1 : 0);

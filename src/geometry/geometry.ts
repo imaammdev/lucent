@@ -1,0 +1,114 @@
+import type { Vec3 } from '../math/vec3.js';
+
+/**
+ * Vertex data: positions, normals and UVs (interleaved for the GPU),
+ * plus indices. Geometries are immutable once uploaded; build a new one
+ * to change shape.
+ */
+export class Geometry {
+  readonly vertexCount: number;
+  readonly boundingSphere: { center: Vec3; radius: number };
+  /** @internal GPU resources, filled in by the renderer. */
+  gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice } | null = null;
+
+  constructor(
+    readonly positions: Float32Array,
+    readonly normals: Float32Array,
+    readonly uvs: Float32Array,
+    readonly indices: Uint32Array | Uint16Array,
+  ) {
+    this.vertexCount = positions.length / 3;
+    if (normals.length !== positions.length) throw new Error('[lucent] normals must match positions');
+    this.boundingSphere = computeSphere(positions);
+  }
+
+  /** pos(3) + normal(3) + uv(2) = 8 floats per vertex. */
+  interleaved(): Float32Array {
+    const n = this.vertexCount;
+    const out = new Float32Array(n * 8);
+    for (let i = 0; i < n; i++) {
+      out.set(this.positions.subarray(i * 3, i * 3 + 3), i * 8);
+      out.set(this.normals.subarray(i * 3, i * 3 + 3), i * 8 + 3);
+      out[i * 8 + 6] = this.uvs[i * 2] ?? 0;
+      out[i * 8 + 7] = this.uvs[i * 2 + 1] ?? 0;
+    }
+    return out;
+  }
+
+  dispose() {
+    this.gpu?.vertex.destroy();
+    this.gpu?.index.destroy();
+    this.gpu = null;
+  }
+}
+
+function computeSphere(p: Float32Array) {
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k], p[i + k]);
+      max[k] = Math.max(max[k], p[i + k]);
+    }
+  }
+  if (p.length === 0) return { center: [0, 0, 0] as Vec3, radius: 0 };
+  const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  let r2 = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const dx = p[i] - center[0], dy = p[i + 1] - center[1], dz = p[i + 2] - center[2];
+    r2 = Math.max(r2, dx * dx + dy * dy + dz * dz);
+  }
+  return { center, radius: Math.sqrt(r2) };
+}
+
+/** Compute smooth vertex normals from triangles. */
+export function computeNormals(positions: Float32Array, indices: ArrayLike<number>): Float32Array {
+  const n = new Float32Array(positions.length);
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    const e1x = positions[b] - positions[a], e1y = positions[b + 1] - positions[a + 1], e1z = positions[b + 2] - positions[a + 2];
+    const e2x = positions[c] - positions[a], e2y = positions[c + 1] - positions[a + 1], e2z = positions[c + 2] - positions[a + 2];
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    for (const v of [a, b, c]) {
+      n[v] += nx; n[v + 1] += ny; n[v + 2] += nz;
+    }
+  }
+  for (let i = 0; i < n.length; i += 3) {
+    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
+    n[i] /= l; n[i + 1] /= l; n[i + 2] /= l;
+  }
+  return n;
+}
+
+/** Helper for building geometries vertex by vertex. */
+export class GeometryBuilder {
+  pos: number[] = [];
+  nrm: number[] = [];
+  uv: number[] = [];
+  idx: number[] = [];
+
+  vertex(p: ArrayLike<number>, n: ArrayLike<number>, u: number, v: number): number {
+    this.pos.push(p[0], p[1], p[2]);
+    this.nrm.push(n[0], n[1], n[2]);
+    this.uv.push(u, v);
+    return this.pos.length / 3 - 1;
+  }
+
+  /** Index a (cols+1) x (rows+1) vertex grid starting at `base`. */
+  grid(base: number, cols: number, rows: number, flip = false) {
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const a = base + y * (cols + 1) + x;
+        const b = a + 1, c = a + cols + 1, d = c + 1;
+        if (flip) this.idx.push(a, b, c, b, d, c);
+        else this.idx.push(a, c, b, b, c, d);
+      }
+    }
+  }
+
+  build(): Geometry {
+    const count = this.pos.length / 3;
+    const indices = count > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx);
+    return new Geometry(new Float32Array(this.pos), new Float32Array(this.nrm), new Float32Array(this.uv), indices);
+  }
+}

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Example · Lucent</title>
+  <meta name="theme-color" content="#09090d" />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
+  <link rel="stylesheet" href="/src/site.css" />
+</head>
+<body class="viewer" data-page="viewer">
+  <div id="stage"></div>
+  <div class="viewer-bar">
+    <a class="icon-btn" href="/examples/" aria-label="All examples">←</a>
+    <div class="title"><h1 id="title">Loading…</h1><p id="blurb"></p></div>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="toggle-source">Source</button>
+  </div>
+  <aside class="source" id="source"><pre class="code" id="code"></pre></aside>
+  <div class="stats" id="stats"></div>
+  <script type="module" src="/src/viewer.ts"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+import { Node } from './node.js';
+import { Environment, type EnvironmentOptions, type EnvironmentPreset } from './environment.js';
+import { Color, type ColorInput } from '../math/color.js';
+
+export interface GroundOptions {
+  /** Height of the floor. Default 0. */
+  y?: number;
+  /** Floor color. Defaults to the environment's. */
+  color?: ColorInput;
+  /** Radius where the floor has faded into the background. */
+  radius?: number;
+  roughness?: number;
+}
+
+export interface FogOptions {
+  color?: ColorInput;
+  /** Exponential density. 0.05 is light haze. */
+  density: number;
+}
+
+/** The root of everything drawn, plus the look of the world around it. */
+export class Scene extends Node {
+  environment: Environment;
+  /** 'environment' shows the (blurred) environment; or a solid color; or 'transparent'. */
+  background: 'environment' | 'transparent' | Color = 'environment';
+  /** How blurred the environment looks as a background, 0..1. */
+  backgroundBlur = 0.55;
+  backgroundIntensity = 1;
+  /** A soft floor that receives shadows and fades into the background. */
+  ground: Required<Omit<GroundOptions, 'color'>> & { color: Color | null; enabled: boolean } = {
+    enabled: true,
+    y: 0,
+    color: null,
+    radius: 9,
+    roughness: 0.85,
+  };
+  fog: { color: Color | null; density: number } = { color: null, density: 0 };
+
+  constructor(env: EnvironmentPreset | Partial<EnvironmentOptions> = 'studio') {
+    super();
+    this.environment = new Environment(env);
+  }
+
+  setEnvironment(env: EnvironmentPreset | Partial<EnvironmentOptions>) {
+    this.environment.set(env);
+  }
+
+  setBackground(bg: 'environment' | 'transparent' | ColorInput) {
+    this.background = bg === 'environment' || bg === 'transparent' ? bg : Color.from(bg);
+  }
+
+  setGround(g: boolean | GroundOptions) {
+    if (typeof g === 'boolean') {
+      this.ground.enabled = g;
+      return;
+    }
+    this.ground.enabled = true;
+    if (g.y !== undefined) this.ground.y = g.y;
+    if (g.radius !== undefined) this.ground.radius = g.radius;
+    if (g.roughness !== undefined) this.ground.roughness = g.roughness;
+    if (g.color !== undefined) this.ground.color = Color.from(g.color);
+  }
+
+  setFog(f: FogOptions | null) {
+    if (!f) this.fog = { color: null, density: 0 };
+    else this.fog = { color: f.color ? Color.from(f.color) : null, density: f.density };
+  }
+}

@@ -1,0 +1,199 @@
+import { Node } from './node.js';
+import type { Geometry } from '../geometry/geometry.js';
+import type { Material } from '../material/material.js';
+import { Color, type ColorInput } from '../math/color.js';
+import { m4 } from '../math/mat4.js';
+import { quat, type Quat } from '../math/quat.js';
+import type { Vec3 } from '../math/vec3.js';
+
+export interface PointerHit {
+  object: Mesh;
+  /** World-space hit point. */
+  point: Vec3;
+  distance: number;
+  /** Instance index for instanced meshes. */
+  instance: number;
+  /** The DOM event. */
+  event: PointerEvent | MouseEvent;
+}
+
+export type PointerHandler = (hit: PointerHit) => void;
+
+/** Geometry drawn with a material. */
+export class Mesh extends Node {
+  castShadow = true;
+  receiveShadow = true;
+  /** Draw order inside the same pass (higher = later). */
+  renderOrder = 0;
+  onClick: PointerHandler | null = null;
+  onPointerEnter: PointerHandler | null = null;
+  onPointerLeave: PointerHandler | null = null;
+  onPointerMove: PointerHandler | null = null;
+  /** @internal per-object GPU state */
+  gpu: unknown = null;
+
+  constructor(public geometry: Geometry, public material: Material) {
+    super();
+  }
+
+  get interactive() {
+    return !!(this.onClick || this.onPointerEnter || this.onPointerLeave || this.onPointerMove);
+  }
+
+  override dispose() {
+    super.dispose();
+    (this.gpu as { buffer?: GPUBuffer } | null)?.buffer?.destroy();
+    this.gpu = null;
+  }
+}
+
+/**
+ * Many copies of one mesh in a single draw call. Each instance has its own
+ * transform and color tint. Thousands are fine.
+ */
+export class InstancedMesh extends Mesh {
+  /** 16 floats matrix + 4 floats color per instance. */
+  readonly data: Float32Array;
+  dirty = true;
+  private sphereCache: { center: Vec3; radius: number } | null = null;
+
+  constructor(geometry: Geometry, material: Material, readonly count: number) {
+    super(geometry, material);
+    this.data = new Float32Array(count * 20);
+    const id = m4.create();
+    for (let i = 0; i < count; i++) {
+      this.data.set(id, i * 20);
+      this.data.set([1, 1, 1, 1], i * 20 + 16);
+    }
+  }
+
+  setMatrixAt(i: number, matrix: ArrayLike<number>) {
+    for (let k = 0; k < 16; k++) this.data[i * 20 + k] = matrix[k];
+    this.dirty = true;
+    this.sphereCache = null;
+  }
+
+  /** Set an instance transform from position / rotation (euler or quaternion) / scale. */
+  setTransformAt(i: number, position: Vec3, rotation: Vec3 | Quat = [0, 0, 0], scale: Vec3 | number = 1) {
+    const q = rotation.length === 4 ? rotation : quat.fromEuler(rotation as Vec3);
+    const s: Vec3 = typeof scale === 'number' ? [scale, scale, scale] : scale;
+    const m = m4.compose(tmp, position, q, s);
+    this.setMatrixAt(i, m);
+  }
+
+  setColorAt(i: number, color: ColorInput, alpha = 1) {
+    const c = Color.from(color);
+    this.data[i * 20 + 16] = c.r;
+    this.data[i * 20 + 17] = c.g;
+    this.data[i * 20 + 18] = c.b;
+    this.data[i * 20 + 19] = alpha;
+    this.dirty = true;
+  }
+
+  getMatrixAt(i: number): Float32Array {
+    return this.data.subarray(i * 20, i * 20 + 16);
+  }
+
+  /** Local-space bounds of all instances. */
+  get boundingSphere(): { center: Vec3; radius: number } {
+    if (this.sphereCache) return this.sphereCache;
+    const g = this.geometry.boundingSphere;
+    const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    let grow = 0;
+    for (let i = 0; i < this.count; i++) {
+      const m = this.getMatrixAt(i);
+      const c = m4.transformPoint(m, g.center);
+      grow = Math.max(grow, g.radius * m4.maxScale(m));
+      for (let k = 0; k < 3; k++) {
+        min[k] = Math.min(min[k], c[k]);
+        max[k] = Math.max(max[k], c[k]);
+      }
+    }
+    const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+    const radius = Math.hypot(max[0] - center[0], max[1] - center[1], max[2] - center[2]) + grow;
+    this.sphereCache = { center, radius };
+    return this.sphereCache;
+  }
+}
+
+const tmp = m4.create();
+
+export class PerspectiveCamera extends Node {
+  /** Vertical field of view in degrees. */
+  fov = 40;
+  near = 0.05;
+  far = 500;
+  /** Point the camera looks at (world space). */
+  target: Vec3 = [0, 0, 0];
+  up: Vec3 = [0, 1, 0];
+  aspect = 1;
+
+  readonly view = m4.create();
+  readonly projection = m4.create();
+  readonly viewProjection = m4.create();
+  readonly inverseViewProjection = m4.create();
+
+  constructor(fov = 40) {
+    super();
+    this.fov = fov;
+    this.position = [3, 2.2, 4.5];
+  }
+
+  updateMatrices(aspect: number) {
+    this.aspect = aspect;
+    m4.lookAt(this.view, this.worldPosition, this.target, this.up);
+    m4.perspective(this.projection, (this.fov * Math.PI) / 180, aspect, this.near, this.far);
+    m4.multiply(this.viewProjection, this.projection, this.view);
+    m4.invert(this.inverseViewProjection, this.viewProjection);
+  }
+}
+
+export interface ShadowOptions {
+  /** Shadow map resolution. Default 2048. */
+  mapSize?: number;
+  /** Penumbra size in shadow-map texels. Default 3. */
+  softness?: number;
+  bias?: number;
+  normalBias?: number;
+}
+
+/** Light from far away (the sun): parallel rays, can cast soft shadows. */
+export class DirectionalLight extends Node {
+  color = new Color(1, 1, 1);
+  intensity = 3;
+  /** The light shines from its position toward this point. */
+  target: Vec3 = [0, 0, 0];
+  castShadow = true;
+  shadow: Required<ShadowOptions> = { mapSize: 2048, softness: 3, bias: 0.0015, normalBias: 0.02 };
+
+  constructor(color: ColorInput = '#ffffff', intensity = 3) {
+    super();
+    this.color = Color.from(color);
+    this.intensity = intensity;
+    this.position = [3, 6, 4];
+  }
+
+  /** Unit vector from the target toward the light. */
+  get direction(): Vec3 {
+    const p = this.worldPosition;
+    const d: Vec3 = [p[0] - this.target[0], p[1] - this.target[1], p[2] - this.target[2]];
+    const l = Math.hypot(...d) || 1;
+    return [d[0] / l, d[1] / l, d[2] / l];
+  }
+}
+
+/** A light bulb: shines in all directions, fades with distance. */
+export class PointLight extends Node {
+  color = new Color(1, 1, 1);
+  /** Brightness (candela-like). */
+  intensity = 5;
+  /** Distance where the light reaches zero. */
+  range = 10;
+
+  constructor(color: ColorInput = '#ffffff', intensity = 5, range = 10) {
+    super();
+    this.color = Color.from(color);
+    this.intensity = intensity;
+    this.range = range;
+  }
+}

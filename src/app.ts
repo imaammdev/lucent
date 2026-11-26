@@ -1,0 +1,280 @@
+import { OrbitControls, type OrbitOptions } from './controls/orbit.js';
+import type { ColorInput } from './math/color.js';
+import { Color } from './math/color.js';
+import { v3, type Vec3 } from './math/vec3.js';
+import { batch, signal, type Signal } from './reactive.js';
+import { Renderer } from './renderer/renderer.js';
+import type { PostOptions } from './renderer/post.js';
+import { WebGPUUnsupportedError } from './renderer/device.js';
+import type { EnvironmentOptions, EnvironmentPreset } from './scene/environment.js';
+import type { FrameInfo, Node } from './scene/node.js';
+import { DirectionalLight, PerspectiveCamera, type Mesh } from './scene/objects.js';
+import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
+import { Scene, type FogOptions, type GroundOptions } from './scene/scene.js';
+
+export interface SunOptions {
+  intensity?: number;
+  color?: ColorInput;
+  /** Direction the light comes from. Defaults to the environment's key light. */
+  direction?: Vec3;
+  /** Penumbra size in shadow-map texels. Default 3. */
+  softness?: number;
+  mapSize?: number;
+  castShadow?: boolean;
+}
+
+export interface AppOptions extends PostOptions {
+  /** A preset ('studio', 'sunset', 'neon', 'overcast', 'midnight') or your own. Default 'studio'. */
+  environment?: EnvironmentPreset | Partial<EnvironmentOptions>;
+  background?: 'environment' | 'transparent' | ColorInput;
+  /** 0 = sharp environment, 1 = a smooth gradient. Default 0.55. */
+  backgroundBlur?: number;
+  ground?: boolean | GroundOptions;
+  fog?: FogOptions;
+  /** A key light with soft shadows, matched to the environment. Default true. */
+  sun?: boolean | SunOptions;
+  camera?: { position?: Vec3; target?: Vec3; fov?: number };
+  /** Orbit controls. Default true. */
+  controls?: boolean | OrbitOptions;
+  pixelRatio?: number;
+  samples?: 1 | 4;
+  /** Stop rendering while the canvas is scrolled out of view. Default true. */
+  pauseWhenHidden?: boolean;
+  /** Show a friendly message in the container when WebGPU is missing. Default true. */
+  fallback?: boolean;
+}
+
+export type FrameHandler = (info: FrameInfo) => void;
+
+/**
+ * Everything you need on one object: scene, camera, renderer, controls,
+ * a frame loop, and pointer events. Create with `createApp`.
+ */
+export class App {
+  readonly scene: Scene;
+  readonly camera: PerspectiveCamera;
+  readonly controls: OrbitControls | null;
+  /** The automatic key light (null if `sun: false`). */
+  readonly sun: DirectionalLight | null;
+  /** Seconds since start, as a signal. Read it in reactive props to animate. */
+  readonly time: Signal<number> = signal(0);
+  readonly frame: Signal<number> = signal(0);
+
+  private handlers = new Set<FrameHandler>();
+  private raf = 0;
+  private running = false;
+  private visible = true;
+  private last = 0;
+  private elapsed = 0;
+  private frameCount = 0;
+  private pointer: { x: number; y: number; event: PointerEvent } | null = null;
+  private hovered: { mesh: Mesh; instance: number } | null = null;
+  private downAt: { x: number; y: number } | null = null;
+  private cleanups: (() => void)[] = [];
+  private sunAuto: boolean;
+
+  constructor(readonly renderer: Renderer, options: AppOptions = {}) {
+    const canvas = renderer.canvas;
+    this.scene = new Scene(options.environment ?? 'studio');
+    if (options.background) this.scene.setBackground(options.background);
+    if (options.backgroundBlur !== undefined) this.scene.backgroundBlur = options.backgroundBlur;
+    if (options.ground !== undefined) this.scene.setGround(options.ground);
+    if (options.fog) this.scene.setFog(options.fog);
+
+    this.camera = new PerspectiveCamera(options.camera?.fov ?? 40);
+    if (options.camera?.position) this.camera.position = [...options.camera.position];
+    if (options.camera?.target) this.camera.target = [...options.camera.target];
+
+    const sunOpt = options.sun ?? true;
+    this.sunAuto = sunOpt === true || (typeof sunOpt === 'object' && !sunOpt.direction && !sunOpt.color && sunOpt.intensity === undefined);
+    if (sunOpt) {
+      const o = typeof sunOpt === 'object' ? sunOpt : {};
+      const s = new DirectionalLight();
+      s.name = 'sun';
+      if (o.softness !== undefined) s.shadow.softness = o.softness;
+      if (o.mapSize !== undefined) s.shadow.mapSize = o.mapSize;
+      if (o.castShadow !== undefined) s.castShadow = o.castShadow;
+      this.sun = s;
+      this.applySun(o);
+      this.scene.add(s);
+    } else this.sun = null;
+
+    const ctl = options.controls ?? true;
+    this.controls = ctl ? new OrbitControls(this.camera, canvas, typeof ctl === 'object' ? ctl : {}) : null;
+
+    // Pointer events
+    const onMove = (e: PointerEvent) => {
+      this.pointer = { x: e.clientX, y: e.clientY, event: e };
+    };
+    const onDown = (e: PointerEvent) => (this.downAt = { x: e.clientX, y: e.clientY });
+    const onUp = (e: PointerEvent) => {
+      if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 5) return;
+      this.downAt = null;
+      const hit = this.pickAt(e.clientX, e.clientY, (m) => !!m.onClick);
+      if (hit) hit.object.onClick!({ ...hit, event: e });
+    };
+    const onLeave = () => (this.pointer = null);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointerleave', onLeave);
+    this.cleanups.push(() => {
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointerleave', onLeave);
+    });
+
+    if (options.pauseWhenHidden ?? true) {
+      const io = new IntersectionObserver((entries) => {
+        this.visible = entries.some((e) => e.isIntersecting);
+      });
+      io.observe(canvas);
+      this.cleanups.push(() => io.disconnect());
+    }
+  }
+
+  private applySun(o: SunOptions = {}) {
+    const s = this.sun;
+    if (!s) return;
+    const env = this.scene.environment;
+    const dir = o.direction ? v3.normalize(o.direction) : env.sunDirection;
+    s.position = v3.scale(dir, 10);
+    s.color = o.color ? Color.from(o.color) : env.sunColor;
+    s.intensity = o.intensity ?? env.sunIntensity;
+  }
+
+  get canvas() {
+    return this.renderer.canvas;
+  }
+
+  /** Add nodes to the scene. Returns the first one, for convenience. */
+  add<T extends Node>(first: T, ...rest: Node[]): T {
+    this.scene.add(first, ...rest);
+    return first;
+  }
+
+  remove(...nodes: Node[]) {
+    this.scene.remove(...nodes);
+  }
+
+  /** Swap the environment; the automatic sun follows it. */
+  setEnvironment(env: EnvironmentPreset | Partial<EnvironmentOptions>) {
+    this.scene.setEnvironment(env);
+    if (this.sunAuto) this.applySun();
+  }
+
+  /** Run a function every frame. Returns an unsubscribe function. */
+  onFrame(fn: FrameHandler): () => void {
+    this.handlers.add(fn);
+    return () => this.handlers.delete(fn);
+  }
+
+  /** The nearest mesh under a point in client (CSS) pixels. */
+  pickAt(clientX: number, clientY: number, filter?: (m: Mesh) => boolean): Hit | null {
+    const r = this.canvas.getBoundingClientRect();
+    const x = ((clientX - r.left) / r.width) * 2 - 1;
+    const y = -(((clientY - r.top) / r.height) * 2 - 1);
+    const hits = raycast(this.scene, rayFromCamera(this.camera, x, y), filter);
+    return hits[0] ?? null;
+  }
+
+  private updateHover() {
+    let next: Hit | null = null;
+    if (this.pointer) next = this.pickAt(this.pointer.x, this.pointer.y, (m) => m.interactive);
+    const prev = this.hovered;
+    const same = prev && next && prev.mesh === next.object && prev.instance === next.instance;
+    const event = this.pointer?.event ?? new PointerEvent('pointerleave');
+    if (!same) {
+      if (prev) prev.mesh.onPointerLeave?.({ object: prev.mesh, point: [0, 0, 0], distance: 0, instance: prev.instance, event });
+      if (next) next.object.onPointerEnter?.({ ...next, event });
+      this.hovered = next ? { mesh: next.object, instance: next.instance } : null;
+    }
+    if (next) next.object.onPointerMove?.({ ...next, event });
+    this.canvas.style.cursor = next && (next.object.onClick || next.object.onPointerEnter) ? 'pointer' : '';
+  }
+
+  /** Render one frame now. */
+  renderFrame(dt = 0) {
+    this.elapsed += dt;
+    const info: FrameInfo = { time: this.elapsed, dt, frame: this.frameCount++ };
+    batch(() => {
+      this.time.value = info.time;
+      this.frame.value = info.frame;
+    });
+    for (const h of this.handlers) h(info);
+    this.scene.traverse((n) => {
+      n.onFrame?.(n, info);
+    });
+    this.controls?.update(dt);
+    if (this.pointer || this.hovered) this.updateHover();
+    this.renderer.render(this.scene, this.camera, info.time);
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.last = performance.now();
+    const loop = (now: number) => {
+      if (!this.running) return;
+      this.raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.1, (now - this.last) / 1000);
+      this.last = now;
+      if (this.visible && !document.hidden) this.renderFrame(dt);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  stop() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+  }
+
+  dispose() {
+    this.stop();
+    for (const c of this.cleanups) c();
+    this.controls?.dispose();
+    this.scene.dispose();
+    this.renderer.dispose();
+  }
+}
+
+function resolveTarget(target: string | HTMLElement): HTMLCanvasElement {
+  const el = typeof target === 'string' ? document.querySelector<HTMLElement>(target) : target;
+  if (!el) throw new Error(`[lucent] no element matches "${target}"`);
+  if (el instanceof HTMLCanvasElement) return el;
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'display:block;width:100%;height:100%;outline:none';
+  el.appendChild(canvas);
+  return canvas;
+}
+
+function showFallback(canvas: HTMLCanvasElement, reason: string) {
+  const host = canvas.parentElement;
+  if (!host) return;
+  const box = document.createElement('div');
+  box.className = 'lucent-fallback';
+  box.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;font:500 14px/1.5 system-ui,sans-serif;color:#9a98a6;';
+  box.innerHTML = `<div><div style="font-size:18px;color:#e6e4ee;margin-bottom:6px">WebGPU isn't available here</div>${reason}<br>Try a recent Chrome, Edge or Safari.</div>`;
+  if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+  host.appendChild(box);
+}
+
+/**
+ * Create a canvas with a good-looking scene already set up: studio lighting,
+ * soft shadows, a floor, bloom and filmic tone mapping. Pass a canvas,
+ * a container element, or a selector.
+ */
+export async function createApp(target: string | HTMLElement, options: AppOptions = {}): Promise<App> {
+  const canvas = resolveTarget(target);
+  let renderer: Renderer;
+  try {
+    renderer = await Renderer.create({ canvas, ...options });
+  } catch (e) {
+    if (options.fallback ?? true) showFallback(canvas, e instanceof WebGPUUnsupportedError ? e.message.replace('[lucent] WebGPU is not available: ', 'Reason: ') : String(e));
+    throw e;
+  }
+  const app = new App(renderer, options);
+  app.start();
+  return app;
+}

@@ -1,0 +1,54 @@
+{
+  "name": "lucent3d",
+  "version": "0.1.0",
+  "description": "A WebGPU-first 3D library for the web: typed shaders, reactive scenes, and good-looking defaults.",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run build:lib && npm run build:site",
+    "build:lib": "tsc -p tsconfig.build.json",
+    "build:site": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "test:gpu": "node scripts/gpu-check.mjs",
+    "thumbs": "node scripts/gpu-check.mjs --thumbs"
+  },
+  "keywords": [
+    "webgpu",
+    "3d",
+    "wgsl",
+    "pbr",
+    "signals",
+    "reactive",
+    "shaders",
+    "graphics"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "playwright": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./shader": {
+      "types": "./dist/shader/index.d.ts",
+      "import": "./dist/shader/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false
+}
