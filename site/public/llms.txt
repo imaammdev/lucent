@@ -195,7 +195,7 @@ Tips:
 - Work in the object's own frame: origin on the ground at its centre, +z forward, real sizes in metres.
 - Side-view outlines (arms, booms, buckets, fins) are easiest drawn as `[forward, up]` points and extruded with `shapeRotation: [0, -Math.PI / 2, 0]`.
 - A wheel: a pivot part with `joint: { type: 'turn' }` for steering (front wheels only) and a child with the tyre shape, `shapeRotation: [0, 0, Math.PI / 2]` and `joint: { type: 'spin' }`. Roll it with `value = distance / radius * 180 / Math.PI`.
-- Check every joint across its range: render the model posed at min and max to make sure parts don't pass through each other.
+- Check the object with `lucent check scene.ts --model` (below): it renders six views and every joint at its limits, and lists each part's real size.
 
 ## Animation (lucent3d)
 
@@ -309,7 +309,13 @@ Title objects popping in one after another:
 
 ## Check your scene
 
-`npx lucent check scene.ts --at 0,2,5 [--out dir] [--size 1280x720] [--json]` renders the scene in headless Chrome at each time, saves `frame-<t>s.png` screenshots, and reports errors, scene bounds versus the camera, how much of the frame the objects cover, and frames that are black or blown out. It exits 1 on errors (including invalid camera numbers) or when nothing is in view. "OK" means it rendered without problems, not that it looks good: always open the screenshots. It can't click or press keys, so test interaction logic by reading your code carefully. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
+`npx lucent check scene.ts --at 0,2,5 [--out dir] [--size 1280x720] [--model] [--json]` renders the scene in headless Chrome at each time, saves `frame-<t>s.png` screenshots, and reports errors, scene bounds versus the camera, how much of the frame the objects cover, and frames that are black or blown out. It exits 1 on errors (including invalid camera numbers) or when nothing is in view. "OK" means it rendered without problems, not that it looks good: always open the screenshots. It can't click or press keys, so test interaction logic by reading your code carefully.
+
+With `--model` it also inspects the object (every `model()` in the scene, or all meshes if there are none), posed as at the last `--at` time:
+- `views.png`: front, left side, back, top and two three-quarter views, framed on the object. Use it to judge shape and proportions: does it look like the real thing from every side?
+- `joints.png`: each joint at its min and max. Look for parts passing through each other or the floor.
+- A parts report: the model's overall size and each part's size and centre in metres (compare with the real object), each joint's range and value, and warnings for parts below the floor or floating (touching nothing).
+Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
 
 ## More
 

@@ -43,7 +43,7 @@ export default async function (el: HTMLElement) {
 
   // A dig cycle: reach out, curl the bucket through the ground, lift, swing, dump, swing back.
   const t = app.time, loop = { loop: true as const };
-  animate(excavator.joints.boom, { value: keyframes(t, [[0, -30], [1.5, 5], [3, 5], [4.5, -45], [6.5, -45], [8, -30]], loop) });
+  animate(excavator.joints.boom, { value: keyframes(t, [[0, -30], [1.5, -14], [3, -10], [4.5, -45], [6.5, -45], [8, -30]], loop) });
   animate(excavator.joints.stick, { value: keyframes(t, [[0, 35], [1.5, 55], [3, 105], [4.5, 85], [6.5, 40], [8, 35]], loop) });
   animate(excavator.joints.bucket, { value: keyframes(t, [[0, 10], [1.5, 30], [3, 120], [5.5, 125], [6.5, -20], [8, 10]], loop) });
   animate(excavator.joints.upper, { value: keyframes(t, [[0, 0], [3, 0], [4.5, 75], [6.5, 75], [8, 0]], loop) });
