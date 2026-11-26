@@ -75,6 +75,7 @@ Geometry (sizes in metres; every shape is centred on its origin): `box(w, h, d)`
 Materials:
 - `standard({ color, roughness, metalness, emissive, emissiveIntensity, clearcoat, clearcoatRoughness, opacity, transparent, map, normalMap, flatShading })`. roughness 0 = mirror, 1 = matte.
 - `unlit({ color, opacity, transparent })`.
+- `looks.outline(color, width)`: an ink edge; give a second mesh the same geometry and this material (or use `outline` in `model()`).
 - `looks.plastic(c)`, `looks.matte(c)`, `looks.metal(c)`, `looks.brushed(c)`, `looks.chrome()`, `looks.gold()`, `looks.carPaint(c)`, `looks.ceramic(c)`, `looks.glow(c, intensity)`, `looks.glass(tint, opacity)`.
 - Glass: `looks.glass('#0b0f16', 0.7)` is see-through with full-strength reflections (default 0.6 reads as clear glass outdoors; 0.8 tinted car windows). Model windows as real curved shapes (a `loft` cabin, a `lathe` dome) and put something behind them (seats, an interior), or they look empty.
 - Textures (set as `map` on `standard` or `unlit`; on a `box` or `plane` every face reads the right way round seen from outside): `await loadTexture(url)`, `checkerTexture(colorA, colorB, cells)`, `canvasTexture(width, height, (ctx) => { /* draw with 2D canvas */ })`.
@@ -252,6 +253,7 @@ moves.play('wave', 2)                            // 'wave' | 'cheer' | 'point'; 
 - With physics: `const player = world.character(hero, { radius: 0.3, height: 1.25 })` and feed its velocity and `grounded` to motion, as above. Along a path: `follow(hero, road, { speed: 1.2, onUpdate: (s) => (speed = s.speed) })` and `motion(hero, { speed: () => speed })`.
 - Landmarks for your own additions, in the model's frame: `rig.at.head` (centre), `headTop`, `headRadius`, `face` (front of the face), `neck`, `chest`, `hips`, `shoulderLeft`, `elbowLeft`, `wristLeft`, `handLeft`, `hipLeft`, `kneeLeft`, `ankleLeft`, `toeLeft` (right side: negate x). Attach hats, hair, backpacks, tools as parts with `position: rig.local(part, point)`.
 - Reshape the body: edit `rig.shapes` (blob shapes with colours: torso, hips, neck, head, sleeves, forearms, hands, thighs, shins, feet) or add more with `rig.body({ extra: [ { ellipsoid: [0, 0.8, -0.12], radii: [0.12, 0.15, 0.08], color: '#6b4f3a' } ] })` (a backpack that bends with the body).
+- Cartoon look: `model({ outline: { width: 0.006 }, … })` draws an ink outline around every part and skin (it bends with the skin); `outline: false` on a part opts out, `outline: { color, width }` on a part or skin overrides. Width about 0.5% of the character's height. Works best on smooth shapes (blobs, lathes, lofts); the face's lids, pupils and mouth have none.
 - Joint values stay yours to set too: `motion` sets them each frame, so for a custom pose call `moves.stop()` first, or set joints `motion` doesn't drive.
 
 For other creatures and custom rigs, build the skeleton yourself. Two ways, both with `model()`:

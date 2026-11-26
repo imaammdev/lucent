@@ -211,3 +211,15 @@ describe('skins: end bones', () => {
     expect(lowest).toBeGreaterThan(0.45); // nothing of the lower leg is left hanging below the knee
   });
 });
+
+describe('outlines', () => {
+  it('adds outline meshes that share geometry (skins too), and parts can opt out', () => {
+    const m = model({ outline: { width: 0.01 }, parts: { a: { shape: box() }, b: { shape: box(), outline: false } },
+      skins: { s: { shape: blob([{ sphere: [0, 0, 0], radius: 0.2 }]) } } });
+    const names: string[] = [];
+    m.traverse((n) => { if (n.name.endsWith('Outline')) names.push(n.name); });
+    expect(names.sort()).toEqual(['aOutline', 'sOutline']);
+    const skinOutline = m.children.find((c) => c.name === 'sOutline') as unknown as { geometry: unknown };
+    expect(skinOutline.geometry).toBe(m.meshes.s.geometry);
+  });
+});

@@ -8,6 +8,7 @@ export default async function (el: HTMLElement) {
   const app = await createApp(el, { camera: { position: [0, 1.3, 5], target: [0, 0.7, 0], fov: 38 } });
 
   const make = (rig: ReturnType<typeof humanoid>, extra: Record<string, object> = {}) => model({
+    outline: { width: rig.size.height * 0.005 },
     parts: { ...rig.parts, ...rig.face(), ...extra },
     skins: { body: { shape: rig.body(), material: { color: '#ffffff', roughness: 0.5, clearcoat: 0.15 } } },
   });

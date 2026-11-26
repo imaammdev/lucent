@@ -181,13 +181,13 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
       const ex = r * 0.36, ey = hc[1] + r * 0.08, ez = hc[2] + Math.sqrt(Math.max(0, r * r - ex * ex - (r * 0.08) ** 2)) - eyeR * 0.45;
       const face: Record<string, PartSpec> = {
         eyeLeft: { parent: 'head', shape: sphere(eyeR), material: { color: o.eye ?? '#ffffff', roughness: 0.15, clearcoat: 1 }, position: [ex, ey, ez], mirror: 'x' },
-        pupilLeft: { parent: 'eyeLeft', shape: sphere(eyeR * 0.58), material: { color: o.pupil ?? '#17181c', roughness: 0.05, clearcoat: 1 }, position: [0, 0, eyeR * 0.55] },
+        pupilLeft: { parent: 'eyeLeft', outline: false, shape: sphere(eyeR * 0.58), material: { color: o.pupil ?? '#17181c', roughness: 0.05, clearcoat: 1 }, position: [0, 0, eyeR * 0.55] },
         // Eyelids: a half-shell tucked up behind each eye that swings down over it to blink (0 open, 150 closed).
-        lidLeft: { parent: 'eyeLeft', shape: lathe([[eyeR * 1.1, 0], [eyeR * 1.08, eyeR * 0.2], [eyeR * 0.7, eyeR * 0.94], [0, eyeR * 1.1]], { smooth: true }), material: { color: o.lid ?? (c.skin ?? '#f0c29e'), roughness: 0.6 }, rotation: [-0.95, 0, 0], joint: { type: 'hinge', axis: 'x', min: 0, max: 150 } },
+        lidLeft: { parent: 'eyeLeft', outline: false, shape: lathe([[eyeR * 1.1, 0], [eyeR * 1.08, eyeR * 0.2], [eyeR * 0.7, eyeR * 0.94], [0, eyeR * 1.1]], { smooth: true }), material: { color: o.lid ?? (c.skin ?? '#f0c29e'), roughness: 0.6 }, rotation: [-0.95, 0, 0], joint: { type: 'hinge', axis: 'x', min: 0, max: 150 } },
       };
       if (o.mouth !== false) {
         const mw = r * 0.22, my = hc[1] - r * 0.38, mz = hc[2] + Math.sqrt(Math.max(0, r * r - (r * 0.38) ** 2)) - r * 0.02;
-        face.mouth = { parent: 'head', shape: blob([{ capsule: [[-mw, mw * 0.35, 0], [0, 0, 0]], radius: mw * 0.13 }, { capsule: [[0, 0, 0], [mw, mw * 0.35, 0]], radius: mw * 0.13 }], { smooth: mw * 0.05, detail: mw * 0.04 }), material: { color: o.mouth ?? '#5a2a24', roughness: 0.5 }, position: [0, my, mz] };
+        face.mouth = { parent: 'head', outline: false, shape: blob([{ capsule: [[-mw, mw * 0.35, 0], [0, 0, 0]], radius: mw * 0.13 }, { capsule: [[0, 0, 0], [mw, mw * 0.35, 0]], radius: mw * 0.13 }], { smooth: mw * 0.05, detail: mw * 0.04 }), material: { color: o.mouth ?? '#5a2a24', roughness: 0.5 }, position: [0, my, mz] };
       }
       return face;
     },

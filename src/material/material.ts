@@ -1,6 +1,6 @@
 import { Color, type ColorInput } from '../math/color.js';
 import { bind, isSignal, type MaybeReactive } from '../reactive.js';
-import { isExpr, type Expr } from '../shader/expr.js';
+import { float, isExpr, type Expr } from '../shader/expr.js';
 import type { Texture } from './texture.js';
 
 export type Side = 'front' | 'back' | 'double';
@@ -173,6 +173,11 @@ export const looks = {
   ceramic: (color: Slot<ColorInput> = '#f4f1ea') => standard({ color, roughness: 0.25, clearcoat: 0.6 }),
   glow: (color: ColorInput = '#ff2e88', intensity = 6) => unlit({ color: Color.from(color).scale(intensity) }),
   /** See-through glass with full reflections. `opacity` is how much it hides what's behind: 0.6 reads as clear glass outdoors, 0.8 as tinted. */
+  /**
+   * An ink outline (draw it as a second mesh with the same geometry): flat colour, pushed out along the normals by
+   * `width` metres, showing only its back faces, so it reads as an edge around the shape. Best on smooth shapes.
+   */
+  outline: (color: ColorInput = '#1b1c22', width = 0.008) => unlit({ color, side: 'back', displacement: float(width) }),
   glass: (tint: ColorInput = '#0d1218', opacity = 0.6) => standard({ color: tint, roughness: 0.02, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1.6, opacity, transparent: true, blending: 'glass' }),
 };
 

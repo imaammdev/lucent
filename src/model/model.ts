@@ -3,6 +3,7 @@
 // attachment to another part's surface. The same structure builds a car, a plane, an excavator or a character.
 import { Geometry } from '../geometry/geometry.js';
 import { Material, StandardMaterial, looks, type StandardOptions } from '../material/material.js';
+import type { ColorInput } from '../math/color.js';
 import { m4 } from '../math/mat4.js';
 import { quat, type Quat } from '../math/quat.js';
 import { v3, type Vec3 } from '../math/vec3.js';
@@ -74,6 +75,15 @@ export interface PartSpec {
    * each with its own material: `surfaceLine` door seams and trims, decals, bolts, windows.
    */
   details?: { shape: Geometry; material?: MaterialRef; castShadow?: boolean }[];
+  /** Draw an ink outline around this part's shape: `true`, or `{ color, width }` (width in metres). Overrides the blueprint's `outline`. */
+  outline?: boolean | OutlineSpec;
+}
+
+export interface OutlineSpec {
+  /** Default '#1b1c22'. */
+  color?: ColorInput;
+  /** Metres. Default 0.008. */
+  width?: number;
 }
 
 export interface Blueprint {
@@ -83,6 +93,8 @@ export interface Blueprint {
   default?: MaterialRef;
   /** The parts, by name. Parents can be listed before or after their children. */
   parts: Record<string, PartSpec>;
+  /** Ink outlines on every part with a shape and every skin (a cartoon look). Parts can opt out with `outline: false`. */
+  outline?: boolean | OutlineSpec;
   /**
    * Smooth skins: one shape (usually a `blob` of the whole body) that bends with the parts like skin over bones.
    * Model it in the rest pose (every joint at its starting value), in the model's frame. Weights are automatic:
@@ -98,7 +110,19 @@ export interface SkinSpec {
   bones?: string[];
   /** How softly it blends between parts near a joint, 0.1 (tight) .. 0.6 (soft). Default 0.3. */
   smooth?: number;
+  /** Ink outline around the skin: `true` or `{ color, width }`. Default: the blueprint's `outline`. */
+  outline?: boolean | OutlineSpec;
   castShadow?: boolean;
+}
+
+const outlineCache = new Map<string, Material>();
+function outlineMaterial(spec: boolean | OutlineSpec | undefined): Material | null {
+  if (!spec) return null;
+  const o = spec === true ? {} : spec;
+  const key = `${String(o.color ?? '')}|${o.width ?? ''}`;
+  let m = outlineCache.get(key);
+  if (!m) outlineCache.set(key, (m = looks.outline(o.color, o.width)));
+  return m;
 }
 
 /** A joint you can move: set `value` (degrees, or metres for a slide), or animate it. */
@@ -329,6 +353,14 @@ export function model(bp: Blueprint): Model {
       mesh.matrix = shapeMatrix(p, mirrored);
       jointNode.add(mesh);
       out.meshes[id] = mesh;
+      const ol = outlineMaterial(p.outline ?? bp.outline);
+      if (ol) {
+        const edge = new Mesh(geo, ol);
+        edge.name = `${id}Outline`;
+        edge.castShadow = false;
+        edge.matrix = mesh.matrix;
+        jointNode.add(edge);
+      }
     }
     (p.details ?? []).forEach((d, i) => {
       if (!(d.shape instanceof Geometry)) throw new Error(`[lucent] part "${name}": details[${i}].shape must be a geometry.`);
@@ -353,7 +385,14 @@ export function model(bp: Blueprint): Model {
   }
   for (const [name, spec] of Object.entries(bp.skins ?? {})) {
     if (out.meshes[name]) throw new Error(`[lucent] skin "${name}" has the same name as a part.`);
-    out.meshes[name] = buildSkin(name, spec, out, jointNodes, resolveMat(spec.material, name));
+    const skin = (out.meshes[name] = buildSkin(name, spec, out, jointNodes, resolveMat(spec.material, name)));
+    const ol = outlineMaterial(spec.outline ?? bp.outline);
+    if (ol) {
+      const edge = new Mesh(skin.geometry, ol);   // shares the deforming geometry, so it bends with the skin
+      edge.name = `${name}Outline`;
+      edge.castShadow = false;
+      out.add(edge);
+    }
   }
   return out;
 }
