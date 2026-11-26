@@ -22,8 +22,9 @@ Options:
   --out <dir>      Where screenshots go (default ./lucent-check)
   --size <WxH>     Viewport size (default 1280x720)
   --model          Also check the object itself: a sheet of front, side, back,
-                   top and three-quarter views (views.png), each joint at its
-                   limits (joints.png), and a parts report (sizes, floating
+                   top and three-quarter views in the model's own frame
+                   (views.png), each joint at its limits framed on the parts it
+                   moves (joints-N.png), and a parts report (sizes, floating
                    parts, parts below the floor)
   --json           Print the report as JSON
   --chrome <path>  Chrome executable (or set CHROME). Needs WebGPU.
@@ -219,87 +220,99 @@ try {
 
 /** Views, joint limits and a parts report for the models (or, without models, all meshes) in the scene. */
 async function inspectModels(page, o, report) {
-  // Find models (anything built by model()) and measure every mesh's world box.
+  // Shared helpers in the page: 4x4 maths and boxes measured in a model's own frame.
+  await page.evaluate(() => {
+    const mul = (a, b) => { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+    const inv = (m) => { // rigid inverse (rotation + translation, with uniform-ish scale ignored)
+      const r = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]], t = [m[12], m[13], m[14]];
+      const o = [r[0], r[3], r[6], 0, r[1], r[4], r[7], 0, r[2], r[5], r[8], 0, 0, 0, 0, 1];
+      o[12] = -(o[0] * t[0] + o[4] * t[1] + o[8] * t[2]); o[13] = -(o[1] * t[0] + o[5] * t[1] + o[9] * t[2]); o[14] = -(o[2] * t[0] + o[6] * t[1] + o[10] * t[2]);
+      return o;
+    };
+    const box = (mesh, frameInv) => {
+      const w = frameInv ? mul(frameInv, mesh.worldMatrix) : mesh.worldMatrix, p = mesh.geometry.positions;
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) {
+        const v = w[k] * p[i] + w[4 + k] * p[i + 1] + w[8 + k] * p[i + 2] + w[12 + k];
+        lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v);
+      }
+      return { min: lo, max: hi };
+    };
+    const union = (bs) => ({ min: [0, 1, 2].map((k) => Math.min(...bs.map((b) => b.min[k]))), max: [0, 1, 2].map((k) => Math.max(...bs.map((b) => b.max[k]))) });
+    window.__lc = { mul, inv, box, union };
+  });
+
   const info = await page.evaluate(() => {
-    const app = window.__lucentApps[0];
+    const { inv, box, union } = window.__lc, app = window.__lucentApps[0];
     app.scene.updateWorld();
     const models = [];
     app.scene.traverse((n) => { if (n.joints && n.meshes && n.parts) models.push(n); });
     window.__lucentModels = models;
-    const box = (mesh) => {
-      const p = mesh.geometry.positions, w = mesh.worldMatrix, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-      for (let i = 0; i < p.length; i += 3) {
-        for (let k = 0; k < 3; k++) {
-          const v = w[k] * p[i] + w[4 + k] * p[i + 1] + w[8 + k] * p[i + 2] + w[12 + k];
-          lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v);
-        }
-      }
-      return { min: lo, max: hi };
-    };
     const r = (v) => v.map((x) => +x.toFixed(2));
     const describe = (m) => {
-      const parts = Object.entries(m.meshes).map(([name, mesh]) => ({ name, ...box(mesh) }));
-      const lo = [0, 1, 2].map((k) => Math.min(...parts.map((p) => p.min[k]))), hi = [0, 1, 2].map((k) => Math.max(...parts.map((p) => p.max[k])));
+      const mi = inv(m.worldMatrix);
+      const parts = Object.entries(m.meshes).map(([name, mesh]) => ({ name, local: box(mesh, mi), world: box(mesh, null) }));
+      const all = union(parts.map((p) => p.local));
       const gap = 0.02, touches = (a, b) => [0, 1, 2].every((k) => a.min[k] <= b.max[k] + gap && b.min[k] <= a.max[k] + gap);
       const problems = [];
       for (const p of parts) {
-        if (p.min[1] < -0.03) problems.push(`"${p.name}" goes ${(-p.min[1]).toFixed(2)} m below the floor (y = 0).`);
-        const onFloor = p.min[1] < 0.03;
-        if (!onFloor && parts.length > 1 && !parts.some((q) => q !== p && touches(p, q))) problems.push(`"${p.name}" is floating: it doesn't touch any other part or the floor.`);
+        if (p.world.min[1] < -0.03) problems.push(`"${p.name}" goes ${(-p.world.min[1]).toFixed(2)} m below the floor (y = 0).`);
+        const onFloor = p.world.min[1] < 0.03;
+        if (!onFloor && parts.length > 1 && !parts.some((q) => q !== p && touches(p.local, q.local))) problems.push(`"${p.name}" is floating: it doesn't touch any other part or the floor.`);
       }
+      const lowest = Math.min(...parts.map((p) => p.world.min[1]));
+      if (lowest > 0.05) problems.push(`its lowest point is ${lowest.toFixed(2)} m above the floor. Fine if it flies or hangs; if it should stand, lower it.`);
       return {
-        name: m.name, size: r([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]), min: r(lo), max: r(hi),
-        parts: parts.map((p) => ({ name: p.name, size: r([p.max[0] - p.min[0], p.max[1] - p.min[1], p.max[2] - p.min[2]]), center: r([0, 1, 2].map((k) => (p.min[k] + p.max[k]) / 2)) })),
+        name: m.name, size: r([0, 1, 2].map((k) => all.max[k] - all.min[k])), min: r(all.min), max: r(all.max),
+        parts: parts.map((p) => ({ name: p.name, size: r([0, 1, 2].map((k) => p.local.max[k] - p.local.min[k])), center: r([0, 1, 2].map((k) => (p.local.min[k] + p.local.max[k]) / 2)) })),
         joints: Object.values(m.joints).map((j) => ({ name: j.name, type: j.type, min: Number.isFinite(j.min) ? j.min : null, max: Number.isFinite(j.max) ? j.max : null, value: +j.value.toFixed(2) })),
         problems,
       };
     };
-    let bounds = null;
-    if (models.length) {
-      const all = models.map(describe);
-      bounds = { min: [0, 1, 2].map((k) => Math.min(...all.map((m) => m.min[k]))), max: [0, 1, 2].map((k) => Math.max(...all.map((m) => m.max[k]))) };
-      return { models: all, bounds };
-    }
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    app.scene.traverse((n) => { if (n.geometry && n.visible) { const b = box(n); for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.min[k]); hi[k] = Math.max(hi[k], b.max[k]); } } });
-    return { models: [], bounds: { min: lo, max: hi } };
+    if (models.length) return { models: models.map(describe), frame: 'model' };
+    const meshes = []; app.scene.traverse((n) => { if (n.geometry && n.visible) meshes.push(box(n, null)); });
+    return { models: [], frame: 'world', bounds: meshes.length ? union(meshes) : null };
   });
   report.models = info.models;
   for (const m of info.models) for (const p of m.problems) report.warnings.push(`Model "${m.name}": ${p}`);
-  if (!Number.isFinite(info.bounds.min[0])) return;
 
-  // Render from a direction, framed on the bounds, without running the scene's own camera code.
-  const shoot = async (dir, bounds) => {
-    await page.evaluate(async ({ dir, bounds }) => {
-      const app = window.__lucentApps[0], cam = app.camera;
+  // Render looking along `dir` (in the model's own frame, or world without models), framed on `bounds` (same frame).
+  const shoot = async (dir, bounds, mi) => {
+    await page.evaluate(async ({ dir, bounds, mi }) => {
+      const app = window.__lucentApps[0], cam = app.camera, m = mi === null ? null : window.__lucentModels[mi];
       window.__lucentCam ??= { position: [...cam.position], target: [...cam.target], fov: cam.fov, up: [...cam.up] };
+      if (m) app.scene.updateWorld();
+      const W = m ? m.worldMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      const pt = (p) => [0, 1, 2].map((k) => W[k] * p[0] + W[4 + k] * p[1] + W[8 + k] * p[2] + W[12 + k]);
+      const vec = (v) => { const o = [0, 1, 2].map((k) => W[k] * v[0] + W[4 + k] * v[1] + W[8 + k] * v[2]); const l = Math.hypot(...o) || 1; return o.map((x) => x / l); };
       const c = [0, 1, 2].map((k) => (bounds.min[k] + bounds.max[k]) / 2);
       const rad = Math.max(0.05, Math.hypot(...[0, 1, 2].map((k) => bounds.max[k] - bounds.min[k])) / 2);
       const L = Math.hypot(...dir), d = dir.map((x) => x / L);
       cam.fov = 30;
       const dist = (rad / Math.sin((15 * Math.PI) / 180)) * 0.82;
-      cam.position = c.map((x, k) => x + d[k] * dist);
-      cam.target = c;
-      cam.up = Math.abs(d[1]) > 0.99 ? [0, 0, -1] : [0, 1, 0];
+      const cw = pt(c), dw = vec(d);
+      cam.position = cw.map((x, k) => x + dw[k] * dist);
+      cam.target = cw;
+      cam.up = vec(Math.abs(d[1]) > 0.99 ? [0, 0, -1] : [0, 1, 0]);
       app.renderer.render(app.scene, cam, app.time.value);
       await app.renderer.device.queue.onSubmittedWorkDone();
-    }, { dir, bounds });
+    }, { dir, bounds, mi });
     await page.waitForTimeout(40);
     return (await page.screenshot()).toString('base64');
   };
   const sheet = async (tiles, cols, file) => {
     const png = await page.evaluate(async ({ tiles, cols }) => {
       const imgs = await Promise.all(tiles.map(async (t) => createImageBitmap(await (await fetch('data:image/png;base64,' + t.png)).blob())));
-      const w = 480, h = Math.round((w * imgs[0].height) / imgs[0].width), rows = Math.ceil(tiles.length / cols);
+      const w = 640, h = Math.round((w * imgs[0].height) / imgs[0].width), rows = Math.ceil(tiles.length / cols);
       const c = new OffscreenCanvas(w * cols, h * rows), g = c.getContext('2d');
       g.fillStyle = '#111'; g.fillRect(0, 0, c.width, c.height);
       tiles.forEach((t, i) => {
         const x = (i % cols) * w, y = Math.floor(i / cols) * h;
         g.drawImage(imgs[i], x, y, w, h);
-        g.font = '600 15px system-ui, sans-serif';
+        g.font = '600 18px system-ui, sans-serif';
         const tw = g.measureText(t.label).width;
-        g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(x + 8, y + 8, tw + 14, 24);
-        g.fillStyle = '#fff'; g.fillText(t.label, x + 15, y + 25);
+        g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect(x + 8, y + 8, tw + 16, 28);
+        g.fillStyle = '#fff'; g.fillText(t.label, x + 16, y + 28);
         g.strokeStyle = '#111'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
       });
       const blob = await c.convertToBlob({ type: 'image/png' });
@@ -315,25 +328,52 @@ async function inspectModels(page, o, report) {
     ['front (+z)', [0, 0.08, 1]], ['left side (+x)', [1, 0.08, 0]], ['three-quarter front', [0.75, 0.45, 0.85]],
     ['back (−z)', [0, 0.08, -1]], ['top', [0, 1, 0.0001]], ['three-quarter back', [-0.75, 0.45, -0.85]],
   ];
+  const first = info.models[0];
+  const viewBounds = first ? { min: first.min, max: first.max } : info.bounds;
+  if (!viewBounds || !Number.isFinite(viewBounds.min[0])) return;
   const tiles = [];
-  for (const [label, dir] of VIEWS) tiles.push({ label, png: await shoot(dir, info.bounds) });
+  for (const [label, dir] of VIEWS) tiles.push({ label, png: await shoot(dir, viewBounds, first ? 0 : null) });
   report.views = await sheet(tiles, 3, join(o.out, 'views.png'));
+  if (info.models.length > 1) report.warnings.push(`views.png shows the first of ${info.models.length} models ("${first.name}").`);
 
-  // Each joint at its limits (spin joints at 0 and 90 degrees), seen three-quarter on.
+  // Each joint at its limits, framed on the parts it moves and seen along its axis (the clearest view of a swing).
   const joints = info.models.flatMap((m, mi) => m.joints.map((j) => ({ ...j, mi })));
-  if (joints.length) {
+  report.joints = [];
+  const PER = 4;
+  for (let start = 0; start < Math.min(joints.length, 24); start += PER) {
     const jt = [];
-    for (const j of joints.slice(0, 16)) {
+    for (const j of joints.slice(start, start + PER)) {
       const lo = j.type === 'spin' ? 0 : j.min ?? (j.type === 'slide' ? 0 : -45), hi = j.type === 'spin' ? 90 : j.max ?? (j.type === 'slide' ? 0.5 : 45);
+      // Bounds of the moving parts in both poses, plus some surroundings for context; and the view direction.
+      const frame = await page.evaluate(({ mi, name, lo, hi }) => {
+        const { inv, box, union } = window.__lc, m = window.__lucentModels[mi], joint = m.joints[name], node = m.parts[name];
+        const meshes = []; node.traverse((n) => { if (n.geometry) meshes.push(n); });
+        const keep = joint.value, bs = [];
+        for (const v of [lo, hi]) { joint.value = v; m.updateWorld(); const mInv = inv(m.worldMatrix); for (const mesh of meshes) bs.push(box(mesh, mInv)); }
+        joint.value = keep; m.updateWorld();
+        if (!bs.length) return null;
+        const b = union(bs), pad = [0, 1, 2].map((k) => Math.max(0.15, (b.max[k] - b.min[k]) * 0.35));
+        // The joint axis in the model's frame.
+        const W = node.worldMatrix, M = inv(m.worldMatrix);
+        const aw = [0, 1, 2].map((k) => W[k] * joint.axis[0] + W[4 + k] * joint.axis[1] + W[8 + k] * joint.axis[2]);
+        const a = [0, 1, 2].map((k) => M[k] * aw[0] + M[4 + k] * aw[1] + M[8 + k] * aw[2]);
+        return { bounds: { min: b.min.map((x, k) => x - pad[k]), max: b.max.map((x, k) => x + pad[k]) }, axis: a };
+      }, { mi: j.mi, name: j.name, lo, hi });
+      if (!frame) continue;
+      const a = frame.axis, unit = j.type === 'slide' ? ' m' : '°';
+      // Swings are clearest looking along the axis; slides from the side of it. Tilt a little for depth.
+      let dir;
+      if (j.type === 'slide') dir = Math.abs(a[1]) > 0.7 ? [1, 0.25, 0.35] : [a[2] || 0.2, 0.35, -a[0] || 0.2];
+      else { const s = Math.sign(a[0] + a[1] + a[2] || 1); dir = [a[0] * s + 0.25, a[1] * s + 0.3, a[2] * s + 0.25]; }
       for (const [tag, v] of [['min', lo], ['max', hi]]) {
         await page.evaluate(({ mi, name, v }) => { window.__lucentModels[mi].joints[name].value = v; }, { mi: j.mi, name: j.name, v });
-        jt.push({ label: `${j.name} ${tag}: ${v}${j.type === 'slide' ? ' m' : '°'}`, png: await shoot([0.75, 0.45, 0.85], info.bounds) });
+        jt.push({ label: `${j.name} ${tag}: ${v}${unit}`, png: await shoot(dir, frame.bounds, j.mi) });
       }
       await page.evaluate(({ mi, name, v }) => { window.__lucentModels[mi].joints[name].value = v; }, { mi: j.mi, name: j.name, v: j.value });
     }
-    if (joints.length > 16) report.warnings.push(`Only the first 16 of ${joints.length} joints are in joints.png.`);
-    report.joints = await sheet(jt, 4, join(o.out, 'joints.png'));
+    if (jt.length) report.joints.push(await sheet(jt, 2, join(o.out, `joints-${start / PER + 1}.png`)));
   }
+  if (joints.length > 24) report.warnings.push(`Only the first 24 of ${joints.length} joints are in the joints sheets.`);
   await page.evaluate(() => {
     const app = window.__lucentApps[0], s = window.__lucentCam;
     if (s) Object.assign(app.camera, { position: s.position, target: s.target, fov: s.fov, up: s.up });
@@ -351,12 +391,12 @@ function print(r) {
   }
   for (const f of r.frames) console.log(`  t=${f.time}s  ${f.file}  ${f.meshesInView} meshes in view covering ${(f.coverage * 100).toFixed(1)}%, ${f.drawCalls} draws, brightness ${f.brightness}`);
   for (const m of r.models ?? []) {
-    console.log(`  model "${m.name}": ${m.size[0]} × ${m.size[1]} × ${m.size[2]} m (width × height × length), ${m.parts.length} parts, ${m.joints.length} joints`);
+    console.log(`  model "${m.name}": ${m.size[0]} × ${m.size[1]} × ${m.size[2]} m (width × height × length, in its own frame), ${m.parts.length} parts, ${m.joints.length} joints`);
     for (const p of m.parts) console.log(`    ${p.name.padEnd(18)} ${p.size.join(' × ')} m at ${JSON.stringify(p.center)}`);
     for (const j of m.joints) console.log(`    joint ${j.name}: ${j.type}${j.min !== null || j.max !== null ? ` ${j.min ?? '−∞'}..${j.max ?? '∞'}` : ''}, now ${j.value}`);
   }
   if (r.views) console.log(`  views: ${r.views}`);
-  if (r.joints) console.log(`  joints: ${r.joints}`);
+  if (r.joints?.length) console.log(`  joints: ${r.joints.join(', ')}`);
 }
 
 const o = parseArgs(process.argv.slice(2));

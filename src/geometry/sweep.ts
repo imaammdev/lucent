@@ -46,9 +46,18 @@ export function sweep(along: Path | readonly Vec3[], options: SweepOptions = {})
   const n = Math.max(2, Math.ceil(p.length / Math.max(0.005, options.step ?? 0.05)));
   const pos: number[] = [], idx: number[] = [];
   const frames: { c: Vec3; r: Vec3; u: Vec3; f: Vec3; k: number }[] = [];
+  // Parallel transport: start upright, then carry the frame along with the least possible twist,
+  // so the section never flips or notches where the path turns steeply.
+  let up: Vec3 = p.frameAtDistance(0).up;
   for (let i = 0; i <= n; i++) {
     const u = i / n, d = (p.closed && i === n ? 0 : u) * p.length;
-    const fr = p.frameAtDistance(d);
+    const centre = p.atDistance(d), fwd = p.tangentAtDistance(d);
+    let proj: Vec3 = [up[0] - fwd[0] * (up[0] * fwd[0] + up[1] * fwd[1] + up[2] * fwd[2]), up[1] - fwd[1] * (up[0] * fwd[0] + up[1] * fwd[1] + up[2] * fwd[2]), up[2] - fwd[2] * (up[0] * fwd[0] + up[1] * fwd[1] + up[2] * fwd[2])];
+    const pl = Math.hypot(proj[0], proj[1], proj[2]);
+    proj = pl > 1e-6 ? [proj[0] / pl, proj[1] / pl, proj[2] / pl] : p.frameAtDistance(d).up;
+    up = proj;
+    const right: Vec3 = [fwd[1] * up[2] - fwd[2] * up[1], fwd[2] * up[0] - fwd[0] * up[2], fwd[0] * up[1] - fwd[1] * up[0]];
+    const fr = { position: centre, right, up, forward: fwd };
     const k = round ? radius(u) : scale(u);
     frames.push({ c: fr.position, r: fr.right, u: fr.up, f: fr.forward, k });
     for (const [x, y] of cs) {

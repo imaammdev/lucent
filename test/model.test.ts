@@ -10,11 +10,6 @@ const world = (m: ReturnType<typeof model>, part: string): Vec3 => {
   const w = m.parts[part].worldMatrix;
   return [w[12], w[13], w[14]];
 };
-const worldOf = (m: ReturnType<typeof model>, part: string, local: Vec3): Vec3 => {
-  m.updateWorld();
-  const w = m.parts[part].worldMatrix;
-  return [0, 1, 2].map((i) => w[i] * local[0] + w[4 + i] * local[1] + w[8 + i] * local[2] + w[12 + i]) as Vec3;
-};
 const near = (a: Vec3, b: Vec3, eps = 1e-4) => expect(v3.distance(a, b)).toBeLessThan(eps);
 
 describe('model', () => {
@@ -47,7 +42,7 @@ describe('model', () => {
     m.joints.cab.value = 90;
     near(world(m, 'tip'), [1, 0, 0]);
     m.joints.wheel.value = 1000; expect(m.joints.wheel.value).toBe(1000); // no limits
-    m.joints.piston.value = 1; near(world(m, 'piston'), [0, 0, 0.4]);
+    m.joints.piston.value = 1; m.updateWorld(); const pw = m.meshes.piston.worldMatrix; near([pw[12], pw[13], pw[14]], [0, 0, 0.4]);
   });
   it('mirrors twins (and their children) with symmetric motion for the same angle', () => {
     const m = model({ parts: {
@@ -87,7 +82,9 @@ describe('model', () => {
     const m = model({ parts: { door: { shape: box(1, 2, 0.1), joint: { type: 'turn', min: 0, max: 100 } } } });
     animate(m.joints.door, { value: () => t.value * 50 });
     t.value = 1; expect(m.joints.door.value).toBe(50);
-    near(worldOf(m, 'door', [1, 0, 0]), [Math.cos(Math.PI * 50 / 180), 0, -Math.sin(Math.PI * 50 / 180)]);
+    m.updateWorld();
+    const w = m.meshes.door.worldMatrix;
+    near([w[0], w[1], w[2]], [Math.cos(Math.PI * 50 / 180), 0, -Math.sin(Math.PI * 50 / 180)]);
   });
   it('resolves materials by name, looks, hex or options', () => {
     const m = model({ materials: { paint: { color: '#ff0000' } }, parts: {
@@ -105,5 +102,31 @@ describe('model', () => {
     expect(() => model({ parts: { b: { shape: box() }, a: { parent: 'b', shape: box(), attach: { side: 'front', at: [5, 5] } } } })).toThrow(/nothing of "b"/);
     const m = model({ parts: { a: { joint: { type: 'hinge' } } } });
     expect(() => m.pose({ b: 1 })).toThrow(/Joints: a/);
+  });
+});
+
+describe('model parts and conventions', () => {
+  it('setting parts.name.position replaces the blueprint position', () => {
+    const m = model({ parts: { torso: { shape: box(), position: [0, 1, 0] } } });
+    m.parts.torso.position = [0, 0.9, 0];
+    near(world(m, 'torso'), [0, 0.9, 0]);
+  });
+  it('documented hinge directions: about z, positive swings a hanging arm toward +x (raises a left arm), and its mirror twin too', () => {
+    const m = model({ parts: {
+      armLeft: { position: [0.3, 1.4, 0], joint: { type: 'hinge', axis: 'z' }, mirror: 'x' },
+      handLeft: { parent: 'armLeft', position: [0, -0.5, 0] },
+    } });
+    m.pose({ armLeft: 90, armRight: 90 });
+    near(world(m, 'handLeft'), [0.8, 1.4, 0]);
+    near(world(m, 'handRight'), [-0.8, 1.4, 0]);
+  });
+  it('about x, negative raises a forward-pointing part; about y, positive turns +z toward +x', () => {
+    const m = model({ parts: {
+      boom: { joint: { type: 'hinge', axis: 'x' } }, tip: { parent: 'boom', position: [0, 0, 1] },
+      head: { joint: { type: 'turn' } }, nose: { parent: 'head', position: [0, 0, 1] },
+    } });
+    m.pose({ boom: -90, head: 90 });
+    near(world(m, 'tip'), [0, 1, 0]);
+    near(world(m, 'nose'), [1, 0, 0]);
   });
 });

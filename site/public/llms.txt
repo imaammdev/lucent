@@ -16,6 +16,8 @@ Packages: `lucent3d` (core), `lucent3d/kit` (ready-made models), `lucent3d/shade
 - Don't add your own lights for a basic scene: the environment and automatic sun already light it. Add `pointLight`/`spotLight`/`areaLight` for effect.
 - After writing a scene, run `npx lucent check scene.ts --at 0,2,5` (the numbers are seconds to render) and look at the screenshots (see "Check your scene").
 
+Types: `import { type Vec3 } from 'lucent3d'` for `[x, y, z]` arrays.
+
 ## Minimal scene
 
 ```ts
@@ -38,7 +40,7 @@ app.add(
 ## createApp(target, options) → Promise<App>
 
 Options (all optional):
-- `environment`: a preset or an `.hdr` URL. The presets:
+- `environment`: a preset or an `.hdr` URL. For products, characters and machines use `'studio'` or `'overcast'`; `'sunset'` tints everything strongly orange. The presets:
   - `'studio'` (default): neutral grey studio, soft key light from above-left. Best for products.
   - `'sunset'`: blue-to-orange sky, a low warm sun from the side, long shadows.
   - `'overcast'`: bright, soft, almost shadowless daylight.
@@ -130,7 +132,7 @@ extrude([[0, 0], [1.6, 0.25], [2.4, 0.15], [2.5, 0.45], [1.6, 0.62], [0, 0.42]],
 - `corners` rounds every corner of the outline; `bevel` rounds the front and back edges. Concave outlines work; holes don't yet.
 - A wing drawn as a top-view outline: extrude it, then `rotation: [Math.PI / 2, 0, 0]` lays it flat.
 
-**sweep**: carry a section along a path (points or a `path(...)`). Pipes, hoses, cables, handrails, horns, tails, tapered limbs.
+**sweep**: carry a section along a path (points or a `path(...)`). Pipes, hoses, cables, handrails, horns, tails, tapered limbs. Two points make a straight piece; the section is carried along without twisting, its x to the right of travel and y up.
 ```ts
 sweep([[0, 0.2, 0], [0.5, 0.9, 0.3], [1.4, 0.8, 0]], { radius: [[0, 0.07], [1, 0.035]] })   // tapering hose; radius profile over 0..1
 sweep(points, { section: [[-0.06, 0], [0.06, 0], [0.06, 0.1], [-0.06, 0.1]] })              // a box-section beam
@@ -189,13 +191,39 @@ Part fields (all optional):
 - `attach: { side, at, inset, align }`: put the pivot on the parent's surface, found by looking at the parent from `side` (`front`, `back`, `left`, `right`, `top`, `bottom`) at two coordinates `at` (x,y for front/back; z,y for left/right; x,z for top/bottom). `align: true` turns the part's +z out of the surface (headlights following a curved nose).
 - `castShadow`.
 
-After building: `m.parts.name` is each part's moving node, `m.meshes.name` its mesh (change `.material`), `m.joints.name` its joint. Mistakes throw clear errors (unknown parent or material, loops, impossible limits, attach that misses).
+After building: `m.parts.name` is each part's node (setting its `position` or `rotation` replaces the blueprint's value; joints move the part on top of it), `m.meshes.name` its mesh (change `.material`), `m.joints.name` its joint. Mistakes throw clear errors (unknown parent or material, loops, impossible limits, attach that misses).
+
+Directions (right-hand rule; check them in `joints-N.png`):
+- Hinge about `'x'`: positive tips a forward-pointing part (+z) down and a hanging part (−y) backward; negative raises a boom or swings a leg forward.
+- Hinge about `'z'`: positive swings a hanging part (−y) toward +x, so it raises a left arm (+x side) out sideways. Its mirror twin raises the same way with the same value.
+- `'turn'` (about y): positive turns +z toward +x.
+- Opposite motion on twins (ailerons, a waving arm and a still one): give them different values, e.g. `aileronRight.value = -aileronLeft.value`.
+- Euler rotations apply in X, then Y, then Z order. `shapeScale` applies first, then `shapeRotation`, then `shapeOffset`.
+- Shapes are in the part's own frame: `blob` positions and `sweep` points are relative to the part's pivot.
 
 Tips:
 - Work in the object's own frame: origin on the ground at its centre, +z forward, real sizes in metres.
 - Side-view outlines (arms, booms, buckets, fins) are easiest drawn as `[forward, up]` points and extruded with `shapeRotation: [0, -Math.PI / 2, 0]`.
 - A wheel: a pivot part with `joint: { type: 'turn' }` for steering (front wheels only) and a child with the tyre shape, `shapeRotation: [0, 0, Math.PI / 2]` and `joint: { type: 'spin' }`. Roll it with `value = distance / radius * 180 / Math.PI`.
 - Check the object with `lucent check scene.ts --model` (below): it renders six views and every joint at its limits, and lists each part's real size.
+
+## Characters
+
+Build them with `model()`: `blob` for head and body (one smooth shape each), capsule or `sweep` limbs, and joints at shoulders, elbows, hips and knees. Stylised proportions read best: a big head (about 1/3 of the height), small body, chunky hands and feet.
+```ts
+parts: {
+  body:      { shape: blob([{ ellipsoid: [0, 0, 0], radii: [0.2, 0.25, 0.15] }]), position: [0, 0.57, 0] },   // hip 0.37 + leg 0.32 + boot reach the floor
+  head:      { parent: 'body', shape: blob([{ sphere: [0, 0.22, 0], radius: 0.24 }]), position: [0, 0.22, 0], joint: { type: 'turn', min: -60, max: 60 } },
+  shoulderLeft: { parent: 'body', position: [0.21, 0.12, 0], joint: { type: 'hinge', axis: 'x', min: -90, max: 90 }, mirror: 'x' },   // swing forward/back
+  armLeft:   { parent: 'shoulderLeft', shape: blob([{ capsule: [[0, 0, 0], [0, -0.22, 0]], radius: 0.055 }]), joint: { type: 'hinge', axis: 'z', min: -10, max: 170 } },  // raise sideways
+  foreLeft:  { parent: 'armLeft', shape: blob([{ capsule: [[0, 0, 0], [0, -0.2, 0]], radius: 0.05 }, { sphere: [0, -0.24, 0], radius: 0.06 }]), position: [0, -0.22, 0], joint: { type: 'hinge', axis: 'x', min: -150, max: 0 } },
+  legLeft:   { parent: 'body', shape: blob([{ capsule: [[0, 0, 0], [0, -0.3, 0]], radius: 0.07 }]), position: [0.09, -0.2, 0], joint: { type: 'hinge', axis: 'x', min: -60, max: 60 }, mirror: 'x' },
+  bootLeft:  { parent: 'legLeft', shape: roundedBox(0.14, 0.1, 0.22, 0.05), position: [0, -0.32, 0.03] },
+}
+```
+- Walk: legs swing opposite (`legLeft = 25 * Math.sin(w)`, `legRight = -legLeft`) and each shoulder swings opposite to its leg (`shoulderLeft = -legLeft`). Keep feet on the ground by lowering the body: `m.parts.body.position = [0, 0.57 - 0.37 * (1 - Math.cos(angle)), 0]` (0.37 = hip to sole). Check with `--model` that the lowest point is at y ≈ 0.
+- Wave: raise the upper arm about z (about 150°), then swing the forearm about x back and forth.
+- Give eyes, hair, clothes and shoes their own parts so they can have their own materials.
 
 ## Animation (lucent3d)
 
@@ -212,6 +240,7 @@ animate(material, { color: keyframes(t, [[0, '#ff2e88'], [2, '#1b4fd6']], { loop
 ```
 
 - Values: numbers, arrays of numbers (same length every key), or color strings (they come out as `Color`).
+- `keyframes` and `tween` return a getter function: call it to read the current value, so one curve can drive several things: `const lift = keyframes(t, …); animate(m.joints.carriage, { value: () => Math.min(lift(), 0.7) }); animate(m.joints.mast, { value: () => Math.max(0, lift() - 0.7) })`.
 - Start an animation on an event: give `tween` a signal as `start` (or `keyframes` a signal `delay`):
   ```ts
   const poppedAt = signal(Infinity)            // Infinity = not yet
@@ -315,7 +344,7 @@ With `--model` it also inspects the object (every `model()` in the scene, or all
 - `views.png`: front, left side, back, top and two three-quarter views, framed on the object. Use it to judge shape and proportions: does it look like the real thing from every side?
 - `joints.png`: each joint at its min and max. Look for parts passing through each other or the floor.
 - A parts report: the model's overall size and each part's size and centre in metres (compare with the real object), each joint's range and value, and warnings for parts below the floor or floating (touching nothing).
-Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
+Views and sizes are in the model's own frame (front = its +z), even if it is moving or banked in the scene. The joint sheets (`joints-1.png`, …) frame each joint on the parts it moves and look along its axis, so small parts like flaps and fingers show clearly. Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
 
 ## More
 

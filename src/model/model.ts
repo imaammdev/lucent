@@ -112,7 +112,10 @@ export class Joint {
 
 /** A built model: a Group you add to the scene, with its parts, meshes and joints by name. */
 export class Model extends Group {
-  /** Each part's pivot node (moves with its joint). */
+  /**
+   * Each part's node, placed at the part's `position` in its parent. Setting `parts.name.position` or `.rotation`
+   * replaces the blueprint's values (they are not added). Joints move the part on top of this.
+   */
   readonly parts: Record<string, Group> = {};
   /** Each part's mesh, for parts with a shape. */
   readonly meshes: Record<string, Mesh> = {};
@@ -314,7 +317,7 @@ export function model(bp: Blueprint): Model {
     // The joint node turns or slides; the shape and child parts ride on it.
     const jointNode = new Group();
     pivot.add(jointNode);
-    out.parts[id] = jointNode;
+    out.parts[id] = pivot;
     if (p.joint) {
       const j = p.joint;
       let axis = axisVec(j.type === 'turn' ? (j.axis ?? 'y') : j.axis, j.type === 'spin' || j.type === 'hinge' ? [1, 0, 0] : [0, 0, 1]);
