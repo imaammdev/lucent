@@ -351,7 +351,15 @@ async function inspectModels(page, o, report) {
         const keep = joint.value, bs = [];
         for (const v of [lo, hi]) { joint.value = v; m.updateWorld(); const mInv = inv(m.worldMatrix); for (const mesh of meshes) bs.push(box(mesh, mInv)); }
         joint.value = keep; m.updateWorld();
-        if (!bs.length) return null;
+        if (!bs.length) {
+          // A skeleton joint with no meshes of its own (a skinned model): frame on the joint and the joints below it.
+          for (const v of [lo, hi]) {
+            joint.value = v; m.updateWorld(); const mInv = inv(m.worldMatrix), pts = [];
+            node.traverse((n) => { const w = window.__lc.mul(mInv, n.worldMatrix); pts.push([w[12], w[13], w[14]]); });
+            bs.push({ min: [0, 1, 2].map((k) => Math.min(...pts.map((p) => p[k]))), max: [0, 1, 2].map((k) => Math.max(...pts.map((p) => p[k]))) });
+          }
+          joint.value = keep; m.updateWorld();
+        }
         const b = union(bs), pad = [0, 1, 2].map((k) => Math.max(0.15, (b.max[k] - b.min[k]) * 0.35));
         // The joint axis in the model's frame.
         const W = node.worldMatrix, M = inv(m.worldMatrix);

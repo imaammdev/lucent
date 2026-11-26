@@ -83,6 +83,22 @@ export interface Blueprint {
   default?: MaterialRef;
   /** The parts, by name. Parents can be listed before or after their children. */
   parts: Record<string, PartSpec>;
+  /**
+   * Smooth skins: one shape (usually a `blob` of the whole body) that bends with the parts like skin over bones.
+   * Model it in the rest pose (every joint at its starting value), in the model's frame. Weights are automatic:
+   * each vertex follows the parts nearest to it, blending smoothly near joints.
+   */
+  skins?: Record<string, SkinSpec>;
+}
+
+export interface SkinSpec {
+  shape: Geometry;
+  material?: MaterialRef;
+  /** The parts it may follow. Default: every part. */
+  bones?: string[];
+  /** How softly it blends between parts near a joint, 0.1 (tight) .. 0.6 (soft). Default 0.3. */
+  smooth?: number;
+  castShadow?: boolean;
 }
 
 /** A joint you can move: set `value` (degrees, or metres for a slide), or animate it. */
@@ -243,6 +259,7 @@ export function model(bp: Blueprint): Model {
 
   const out = new Model();
   out.name = 'model';
+  const jointNodes: Record<string, Group> = {};
   const children = new Map<string | undefined, string[]>();
   for (const n of names) {
     const k = bp.parts[n].parent;
@@ -295,6 +312,7 @@ export function model(bp: Blueprint): Model {
     const jointNode = new Group();
     pivot.add(jointNode);
     out.parts[id] = pivot;
+    jointNodes[id] = jointNode;
     if (p.joint) {
       const j = p.joint;
       let axis = axisVec(j.type === 'turn' ? (j.axis ?? 'y') : j.axis, j.type === 'spin' || j.type === 'hinge' ? [1, 0, 0] : [0, 0, 1]);
@@ -333,5 +351,120 @@ export function model(bp: Blueprint): Model {
     build(n, out, undefined, false);
     if (bp.parts[n].mirror) build(n, out, undefined, true);
   }
+  for (const [name, spec] of Object.entries(bp.skins ?? {})) {
+    if (out.meshes[name]) throw new Error(`[lucent] skin "${name}" has the same name as a part.`);
+    out.meshes[name] = buildSkin(name, spec, out, jointNodes, resolveMat(spec.material, name));
+  }
   return out;
+}
+
+/**
+ * A mesh that bends with the model's parts. Each vertex gets up to four bones, weighted by its distance to
+ * each bone's segments (pivot to children, pivot to its shape) relative to that bone's thickness, so a vertex
+ * on the surface of a thin arm and one on a thick torso are judged alike. Deformed on the CPU before each draw.
+ */
+function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Record<string, Group>, material: Material): Mesh {
+  if (!(spec.shape instanceof Geometry)) throw new Error(`[lucent] skin "${name}": shape must be a geometry, e.g. blob([...]).`);
+  const all = Object.keys(jointNodes);
+  const names = spec.bones ?? all;
+  for (const b of names) if (!jointNodes[b]) throw new Error(`[lucent] skin "${name}": bone "${b}" isn't a part. Parts: ${close(all, b)}.`);
+  model.updateWorld();
+  const toModel = m4.invert(m4.create(), model.worldMatrix)!;
+  const rest = (n: Group) => m4.multiply(m4.create(), toModel, n.worldMatrix);
+
+  // Each bone's segments in the model frame: pivot → each child's pivot, and pivot → its own shape's centre.
+  type Bone = { name: string; node: Group; segs: [Vec3, Vec3][]; invBind: Float32Array };
+  const bones: Bone[] = [];
+  for (const b of names) {
+    const node = jointNodes[b], R = rest(node), start: Vec3 = [R[12], R[13], R[14]];
+    const segs: [Vec3, Vec3][] = [];
+    for (const c of node.children) {
+      if (c instanceof Mesh && c.geometry) {
+        const sc = m4.transformPoint(m4.multiply(m4.create(), toModel, c.worldMatrix), c.geometry.boundingSphere.center);
+        segs.push([start, sc]);
+      } else {
+        const id = all.find((n) => jointNodes[n].parent === c);
+        if (id && names.includes(id)) { const C = rest(jointNodes[id]); segs.push([start, [C[12], C[13], C[14]]]); }
+      }
+    }
+    const hasLength = segs.some(([a, c]) => v3.distance(a, c) > 1e-4);
+    if (!segs.length) segs.push([start, start]);
+    if (!hasLength && !node.children.some((c) => c instanceof Mesh)) {
+      // A bare pivot sitting on its child (a shoulder with its arm): the child bone covers it.
+      if (node.children.some((c) => all.some((n) => jointNodes[n].parent === c))) continue;
+    }
+    bones.push({ name: b, node, segs, invBind: m4.invert(m4.create(), R)! });
+  }
+  if (!bones.length) throw new Error(`[lucent] skin "${name}" has no bones to follow.`);
+
+  const segDist = (p: Vec3, [a, b]: [Vec3, Vec3]) => {
+    const ab = v3.sub(b, a), t = Math.max(0, Math.min(1, v3.dot(v3.sub(p, a), ab) / (v3.dot(ab, ab) || 1)));
+    return v3.distance(p, v3.add(a, v3.scale(ab, t)));
+  };
+  const src = spec.shape, n = src.vertexCount, P = src.positions;
+  const dist = new Float32Array(n * bones.length);
+  for (let i = 0; i < n; i++) {
+    const p: Vec3 = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+    bones.forEach((b, j) => { dist[i * bones.length + j] = Math.min(...b.segs.map((s) => segDist(p, s))); });
+  }
+  // Thickness of each bone: the median distance of the vertices nearest to it.
+  const near: number[][] = bones.map(() => []);
+  for (let i = 0; i < n; i++) {
+    let best = 0;
+    for (let j = 1; j < bones.length; j++) if (dist[i * bones.length + j] < dist[i * bones.length + best]) best = j;
+    near[best].push(dist[i * bones.length + best]);
+  }
+  const radius = near.map((d) => { if (!d.length) return 0.05; d.sort((a, b) => a - b); return Math.max(0.01, d[Math.floor(d.length / 2)]); });
+  const soft = Math.max(0.05, spec.smooth ?? 0.3);
+  const bi = new Uint16Array(n * 4), bw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const scored = bones.map((_, j) => ({ j, d: dist[i * bones.length + j] / radius[j] })).sort((a, b) => a.d - b.d).slice(0, 4);
+    const w = scored.map((s) => Math.exp(-(s.d - scored[0].d) / soft));
+    const sum = w.reduce((a, b) => a + b, 0);
+    scored.forEach((s, k) => { bi[i * 4 + k] = s.j; bw[i * 4 + k] = w[k] / sum < 1e-3 ? 0 : w[k] / sum; });
+  }
+
+  const geo = new Geometry(new Float32Array(src.positions), new Float32Array(src.normals), src.uvs, src.indices);
+  const mesh = new Mesh(geo, material);
+  mesh.name = name;
+  if (spec.castShadow !== undefined) mesh.castShadow = spec.castShadow;
+  // All bone matrices in one flat array (16 floats each), compared with last frame's to skip work when still.
+  const M = new Float32Array(bones.length * 16), last = new Float32Array(bones.length * 16).fill(NaN);
+  const tmp = m4.create(), cur = m4.create(), inv = m4.create();
+  mesh.beforeRender = () => {
+    m4.invert(inv, model.worldMatrix);
+    let moved = false;
+    for (let j = 0; j < bones.length; j++) {
+      m4.multiply(cur, inv, bones[j].node.worldMatrix);
+      m4.multiply(tmp, cur, bones[j].invBind);
+      for (let k = 0; k < 16; k++) {
+        const v = tmp[k];
+        if (last[j * 16 + k] !== v) { moved = true; last[j * 16 + k] = v; }
+        M[j * 16 + k] = v;
+      }
+    }
+    if (!moved) return;
+    const RP = src.positions, RN = src.normals, OP = geo.positions, ON = geo.normals;
+    for (let i = 0, p = 0, q = 0; i < n; i++, p += 3, q += 4) {
+      const x = RP[p], y = RP[p + 1], z = RP[p + 2], nx = RN[p], ny = RN[p + 1], nz = RN[p + 2];
+      let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = bw[q + k];
+        if (w === 0) continue;
+        const o = bi[q + k] * 16;
+        px += w * (M[o] * x + M[o + 4] * y + M[o + 8] * z + M[o + 12]);
+        py += w * (M[o + 1] * x + M[o + 5] * y + M[o + 9] * z + M[o + 13]);
+        pz += w * (M[o + 2] * x + M[o + 6] * y + M[o + 10] * z + M[o + 14]);
+        qx += w * (M[o] * nx + M[o + 4] * ny + M[o + 8] * nz);
+        qy += w * (M[o + 1] * nx + M[o + 5] * ny + M[o + 9] * nz);
+        qz += w * (M[o + 2] * nx + M[o + 6] * ny + M[o + 10] * nz);
+      }
+      const l = 1 / (Math.sqrt(qx * qx + qy * qy + qz * qz) || 1);
+      OP[p] = px; OP[p + 1] = py; OP[p + 2] = pz;
+      ON[p] = qx * l; ON[p + 1] = qy * l; ON[p + 2] = qz * l;
+    }
+    geo.changed();
+  };
+  model.add(mesh);
+  return mesh;
 }

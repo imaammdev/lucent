@@ -152,3 +152,42 @@ describe('model materials', () => {
     expect(m.meshes.a.material).toBeTruthy();
   });
 });
+
+import { blob } from '../src/geometry/blob';
+describe('skins', () => {
+  // A bent-elbow test: an arm made of two bones, covered by one smooth capsule skin.
+  const arm = () => model({
+    parts: {
+      upper: { position: [0, 1, 0], joint: { type: 'hinge', axis: 'z', min: -150, max: 150 } },
+      fore: { parent: 'upper', position: [0, -0.4, 0], joint: { type: 'hinge', axis: 'z', min: -150, max: 150 } },
+      hand: { parent: 'fore', position: [0, -0.4, 0] },
+    },
+    skins: { skin: { shape: blob([{ capsule: [[0, 1, 0], [0, 0.2, 0]], radius: 0.06 }], { detail: 0.02 }) } },
+  });
+  const skinBounds = (m: ReturnType<typeof model>) => {
+    m.updateWorld();
+    m.meshes.skin.beforeRender!();
+    const p = m.meshes.skin.geometry.positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+    return { lo, hi, p };
+  };
+  it('rests unchanged, then follows the joints', () => {
+    const m = arm();
+    const rest = skinBounds(m);
+    expect(rest.lo[1]).toBeCloseTo(0.14, 1);
+    m.pose({ fore: 90 }); // forearm swings out toward +x
+    const bent = skinBounds(m);
+    expect(bent.hi[0]).toBeGreaterThan(0.38);        // the hand end moved out
+    expect(bent.lo[1]).toBeGreaterThan(0.45);        // and up from the floor
+  });
+  it('bends smoothly at the elbow (no vertex stays far behind or tears away)', () => {
+    const m = arm();
+    m.pose({ fore: 90 });
+    const { p } = skinBounds(m);
+    // Every vertex stays within the arm's reach of the elbow region; nothing is left at rest below it.
+    for (let i = 0; i < p.length; i += 3) expect(p[i + 1]).toBeGreaterThan(0.45);
+  });
+  it('explains a bad bone name', () => {
+    expect(() => model({ parts: { a: {} }, skins: { s: { shape: blob([{ sphere: [0, 0, 0], radius: 0.1 }]), bones: ['b'] } } })).toThrow(/bone "b"/);
+  });
+});

@@ -34,6 +34,9 @@ export class Mesh extends Node {
   /** @internal per-object GPU state */
   gpu: unknown = null;
 
+  /** Called by the renderer just before this mesh is drawn, after world matrices are updated (used by skins). */
+  beforeRender: (() => void) | null = null;
+
   constructor(public geometry: Geometry, public material: Material) {
     super();
   }

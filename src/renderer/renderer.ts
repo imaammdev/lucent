@@ -272,7 +272,10 @@ export class Renderer {
     const lights: AnyLight[] = [];
     const visit = (n: Node) => {
       if (!n.visible) return;
-      if (n instanceof Mesh) meshes.push(n);
+      if (n instanceof Mesh) {
+        n.beforeRender?.();
+        meshes.push(n);
+      }
       else if (n instanceof Light && n.intensity > 0) lights.push(n as AnyLight);
       for (const c of n.children) visit(c);
     };
@@ -422,7 +425,13 @@ export class Renderer {
   // ---------------------------------------------------------------- objects
 
   private uploadGeometry(g: Geometry) {
-    if (g.gpu && g.gpu.device === this.device) return g.gpu;
+    if (g.gpu && g.gpu.device === this.device) {
+      if ((g.gpu.version ?? 0) !== g.version) {
+        this.device.queue.writeBuffer(g.gpu.vertex, 0, g.interleaved());
+        g.gpu.version = g.version;
+      }
+      return g.gpu;
+    }
     const data = g.interleaved();
     const vertex = this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.device.queue.writeBuffer(vertex, 0, data);
@@ -435,7 +444,7 @@ export class Renderer {
       padded.set(idx as Uint16Array);
       this.device.queue.writeBuffer(index, 0, padded);
     }
-    g.gpu = { vertex, index, format: idx instanceof Uint32Array ? 'uint32' : 'uint16', device: this.device };
+    g.gpu = { vertex, index, format: idx instanceof Uint32Array ? 'uint32' : 'uint16', device: this.device, version: g.version };
     return g.gpu;
   }
 

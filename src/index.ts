@@ -30,7 +30,7 @@ export type { PostOptions, ToneMapping } from './renderer/post.js';
 
 export { OrbitControls, type OrbitOptions } from './controls/orbit.js';
 export * from './anim/index.js';
-export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, type MaterialRef, type Axis } from './model/model.js';
+export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, type MaterialRef, type Axis, type SkinSpec } from './model/model.js';
 export { loadGLTF, parseGLTF, fitToGround, type GltfResult } from './loaders/gltf.js';
 export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';

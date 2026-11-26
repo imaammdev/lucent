@@ -7,9 +7,11 @@ import type { Vec3 } from '../math/vec3.js';
  */
 export class Geometry {
   readonly vertexCount: number;
-  readonly boundingSphere: { center: Vec3; radius: number };
+  boundingSphere: { center: Vec3; radius: number };
+  /** Bumped by `changed()`; the renderer re-uploads vertices when it moves on. */
+  version = 0;
   /** @internal GPU resources, filled in by the renderer. */
-  gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice } | null = null;
+  gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice; version?: number } | null = null;
 
   constructor(
     readonly positions: Float32Array,
@@ -22,15 +24,22 @@ export class Geometry {
     this.boundingSphere = computeSphere(positions);
   }
 
-  /** pos(3) + normal(3) + uv(2) = 8 floats per vertex. */
+  /** Call after editing `positions` or `normals` in place: bounds are refreshed and the GPU copy is updated before the next frame. */
+  changed() {
+    this.boundingSphere = computeSphere(this.positions);
+    this.version++;
+  }
+
+  private packed: Float32Array | null = null;
+
+  /** pos(3) + normal(3) + uv(2) = 8 floats per vertex. Reuses one buffer, since skins repack every frame. */
   interleaved(): Float32Array {
-    const n = this.vertexCount;
-    const out = new Float32Array(n * 8);
-    for (let i = 0; i < n; i++) {
-      out.set(this.positions.subarray(i * 3, i * 3 + 3), i * 8);
-      out.set(this.normals.subarray(i * 3, i * 3 + 3), i * 8 + 3);
-      out[i * 8 + 6] = this.uvs[i * 2] ?? 0;
-      out[i * 8 + 7] = this.uvs[i * 2 + 1] ?? 0;
+    const n = this.vertexCount, P = this.positions, N = this.normals, U = this.uvs;
+    const out = (this.packed ??= new Float32Array(n * 8));
+    for (let i = 0, o = 0, p = 0, u = 0; i < n; i++, o += 8, p += 3, u += 2) {
+      out[o] = P[p]; out[o + 1] = P[p + 1]; out[o + 2] = P[p + 2];
+      out[o + 3] = N[p]; out[o + 4] = N[p + 1]; out[o + 5] = N[p + 2];
+      out[o + 6] = U[u] ?? 0; out[o + 7] = U[u + 1] ?? 0;
     }
     return out;
   }
