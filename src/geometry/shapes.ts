@@ -28,11 +28,12 @@ export function roundedBox(width = 1, height = width, depth = width, radius = 0.
     return out;
   };
   const unit = (k: number): Vec3 => [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0];
-  // faces: normal axis, sign, u axis, v axis
-  const faces: [number, number, number, number][] = [
-    [0, 1, 2, 1], [0, -1, 2, 1], [1, 1, 0, 2], [1, -1, 0, 2], [2, 1, 0, 1], [2, -1, 0, 1],
+  // faces: normal axis, sign, u axis, v axis, flip u, flip v. Each face's texture reads the right way round
+  // seen from outside: u to the viewer's right, v = 0 at the top (sides: up is +y; top: far edge is -z; bottom: +z).
+  const faces: [number, number, number, number, boolean, boolean][] = [
+    [0, 1, 2, 1, true, true], [0, -1, 2, 1, false, true], [1, 1, 0, 2, false, false], [1, -1, 0, 2, false, true], [2, 1, 0, 1, false, true], [2, -1, 0, 1, true, true],
   ];
-  for (const [axis, sign, ua, va] of faces) {
+  for (const [axis, sign, ua, va, fu, fv] of faces) {
     const us = coords(half[ua]);
     const vs = coords(half[va]);
     const base = b.pos.length / 3;
@@ -53,7 +54,8 @@ export function roundedBox(width = 1, height = width, depth = width, radius = 0.
             pos = v3.add(inner, v3.scale(n, r));
           }
         }
-        b.vertex(pos, n, i / (us.length - 1), j / (vs.length - 1));
+        const u = i / (us.length - 1), v = j / (vs.length - 1);
+        b.vertex(pos, n, fu ? 1 - u : u, fv ? 1 - v : v);
       }
     }
     // grid() winds (a, c, b): its normal is cross(dV, dU). Flip when that points inward.
@@ -85,7 +87,8 @@ export function plane(width = 1, depth = width, segments = 1): Geometry {
   for (let y = 0; y <= segments; y++) {
     for (let x = 0; x <= segments; x++) {
       const u = x / segments, v = y / segments;
-      b.vertex([(u - 0.5) * width, 0, (v - 0.5) * depth], [0, 1, 0], u, 1 - v);
+      // Seen from above with the front (+z) toward you, the image reads upright (its top at the far edge, -z).
+      b.vertex([(u - 0.5) * width, 0, (v - 0.5) * depth], [0, 1, 0], u, v);
     }
   }
   b.grid(0, segments, segments);

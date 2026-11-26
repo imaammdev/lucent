@@ -191,3 +191,23 @@ describe('skins', () => {
     expect(() => model({ parts: { a: {} }, skins: { s: { shape: blob([{ sphere: [0, 0, 0], radius: 0.1 }]), bones: ['b'] } } })).toThrow(/bone "b"/);
   });
 });
+
+describe('skins: end bones', () => {
+  it('an end bone whose only child sits at its pivot still carries the skin beyond it', () => {
+    const m = model({
+      parts: {
+        thigh: { position: [0, 1, 0], joint: { type: 'hinge', axis: 'x', min: -90, max: 90 } },
+        shin: { parent: 'thigh', position: [0, -0.45, 0], joint: { type: 'hinge', axis: 'x', min: 0, max: 150 } },
+        paw: { parent: 'shin', shape: box(0.1, 0.05, 0.12) },        // sits at the knee pivot: shin has no length of its own
+      },
+      skins: { leg: { shape: blob([{ capsule: [[0, 1, 0], [0, 0.1, 0]], radius: 0.06 }], { detail: 0.02 }), bones: ['thigh', 'shin'] } },
+    });
+    m.pose({ shin: 90 });  // the lower leg swings back to horizontal
+    m.updateWorld();
+    m.meshes.leg.beforeRender!();
+    const p = m.meshes.leg.geometry.positions;
+    let lowest = Infinity;
+    for (let i = 1; i < p.length; i += 3) lowest = Math.min(lowest, p[i]);
+    expect(lowest).toBeGreaterThan(0.45); // nothing of the lower leg is left hanging below the knee
+  });
+});

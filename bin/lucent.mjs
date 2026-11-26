@@ -88,8 +88,8 @@ try {
   const server = await createServer({
     root, configFile: false, logLevel: 'silent',
     resolve: { alias: aliases() },
-    server: { port: 0, host: '127.0.0.1', fs: { allow: [root, dirname(scene), pkgRoot, process.cwd()] } },
-    optimizeDeps: { noDiscovery: true },
+    server: { port: 0, host: '127.0.0.1', hmr: false, fs: { allow: [root, dirname(scene), pkgRoot, process.cwd()] } },
+    optimizeDeps: { noDiscovery: true, include: [] },
   });
   await server.listen();
   const url = server.resolvedUrls.local[0];
@@ -107,8 +107,16 @@ try {
       else if (m.type() === 'warning' && !/GPU stall|DevTools/.test(t)) report.warnings.push(t);
     });
     page.on('pageerror', (e) => report.errors.push(e.stack || e.message));
-    await page.goto(url);
-    const loaded = await page.waitForFunction(() => window.__lucentCheck.ready || window.__lucentCheck.error, null, { timeout: 60000 }).then(() => true, () => false);
+    // Load the scene; if the page reloads under us (a dev-server quirk), load it once more.
+    let loaded = false;
+    for (let attempt = 0; attempt < 2 && !loaded; attempt++) {
+      await page.goto(url);
+      loaded = await page.waitForFunction(() => window.__lucentCheck && (window.__lucentCheck.ready || window.__lucentCheck.error), null, { timeout: 60000 }).then(() => true, (e) => {
+        if (!/context was destroyed|navigation/i.test(String(e))) return false;
+        report.warnings.push('The page reloaded while loading; retried.');
+        return false;
+      });
+    }
     const err = await page.evaluate(() => window.__lucentCheck.error);
     if (err) {
       // A module that doesn't compile only shows up as a fetch failure; get the compiler's message instead.
@@ -277,25 +285,44 @@ async function inspectModels(page, o, report) {
   for (const m of info.models) for (const p of m.problems) report.warnings.push(`Model "${m.name}": ${p}`);
 
   // Render looking along `dir` (in the model's own frame, or world without models), framed on `bounds` (same frame).
+  // With a model, everything else in the scene is hidden for the shot, so buildings and trees never block it.
   const shoot = async (dir, bounds, mi) => {
     await page.evaluate(async ({ dir, bounds, mi }) => {
       const app = window.__lucentApps[0], cam = app.camera, m = mi === null ? null : window.__lucentModels[mi];
+      const hidden = [];
+      if (m) {
+        const inModel = new Set(); m.traverse((n) => inModel.add(n));
+        app.scene.traverse((n) => { if (n.geometry && n.visible && !inModel.has(n)) { n.visible = false; hidden.push(n); } });
+      }
       window.__lucentCam ??= { position: [...cam.position], target: [...cam.target], fov: cam.fov, up: [...cam.up] };
       if (m) app.scene.updateWorld();
       const W = m ? m.worldMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
       const pt = (p) => [0, 1, 2].map((k) => W[k] * p[0] + W[4 + k] * p[1] + W[8 + k] * p[2] + W[12 + k]);
       const vec = (v) => { const o = [0, 1, 2].map((k) => W[k] * v[0] + W[4 + k] * v[1] + W[8 + k] * v[2]); const l = Math.hypot(...o) || 1; return o.map((x) => x / l); };
       const c = [0, 1, 2].map((k) => (bounds.min[k] + bounds.max[k]) / 2);
-      const rad = Math.max(0.05, Math.hypot(...[0, 1, 2].map((k) => bounds.max[k] - bounds.min[k])) / 2);
       const L = Math.hypot(...dir), d = dir.map((x) => x / L);
       cam.fov = 30;
-      const dist = (rad / Math.sin((15 * Math.PI) / 180)) * 0.82;
+      // Fit the box exactly: measure its corners across and up the view, and back off until both fit.
+      const upHint = Math.abs(d[1]) > 0.99 ? [0, 0, -1] : [0, 1, 0];
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+      const right = norm(cross(upHint, d)), upv = cross(d, right);
+      const tanV = Math.tan((15 * Math.PI) / 180), tanH = tanV * (cam.aspect || 16 / 9);
+      let dist = 0.1;
+      for (let i = 0; i < 8; i++) {
+        const p = [i & 1 ? bounds.max[0] : bounds.min[0], i & 2 ? bounds.max[1] : bounds.min[1], i & 4 ? bounds.max[2] : bounds.min[2]].map((x, k) => x - c[k]);
+        const x = Math.abs(p[0] * right[0] + p[1] * right[1] + p[2] * right[2]), y = Math.abs(p[0] * upv[0] + p[1] * upv[1] + p[2] * upv[2]);
+        const z = p[0] * d[0] + p[1] * d[1] + p[2] * d[2];
+        dist = Math.max(dist, x / tanH + z, y / tanV + z);
+      }
+      dist = Math.max(0.2, dist * 1.08);
       const cw = pt(c), dw = vec(d);
       cam.position = cw.map((x, k) => x + dw[k] * dist);
       cam.target = cw;
-      cam.up = vec(Math.abs(d[1]) > 0.99 ? [0, 0, -1] : [0, 1, 0]);
+      cam.up = vec(upHint);
       app.renderer.render(app.scene, cam, app.time.value);
       await app.renderer.device.queue.onSubmittedWorkDone();
+      for (const n of hidden) n.visible = true;
     }, { dir, bounds, mi });
     await page.waitForTimeout(40);
     return (await page.screenshot()).toString('base64');

@@ -6,7 +6,7 @@ import { Material, StandardMaterial, looks, type StandardOptions } from '../mate
 import { m4 } from '../math/mat4.js';
 import { quat, type Quat } from '../math/quat.js';
 import { v3, type Vec3 } from '../math/vec3.js';
-import { Group } from '../scene/node.js';
+import { Group, type Node } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
 import { surfaceCaster, sideRay } from '../geometry/hit.js';
 
@@ -391,11 +391,27 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
     if (!segs.length) segs.push([start, start]);
     if (!hasLength && !node.children.some((c) => c instanceof Mesh)) {
       // A bare pivot sitting on its child (a shoulder with its arm): the child bone covers it.
-      if (node.children.some((c) => all.some((n) => jointNodes[n].parent === c))) continue;
+      if (node.children.some((c) => all.some((n) => jointNodes[n].parent === c && names.includes(n)))) continue;
     }
     bones.push({ name: b, node, segs, invBind: m4.invert(m4.create(), R)! });
   }
   if (!bones.length) throw new Error(`[lucent] skin "${name}" has no bones to follow.`);
+  // A bone with no length (an end bone like a shin, a finger or a tail tip whose children sit at its pivot)
+  // would capture nothing beyond its pivot: extend it the way its parent bone points, by the parent's length.
+  const byNode = new Map(bones.map((b) => [b.node, b] as const));
+  for (const b of bones) {
+    if (b.segs.some(([a, c]) => v3.distance(a, c) > 1e-4)) continue;
+    let up: Node | null = b.node.parent?.parent ?? null, parentBone: (typeof bones)[number] | undefined;
+    while (up && !(parentBone = byNode.get(up as Group))) up = up.parent;
+    if (!parentBone) continue;
+    const start = b.segs[0][0];
+    const longest = parentBone.segs.reduce((m, s) => (v3.distance(s[0], s[1]) > v3.distance(m[0], m[1]) ? s : m));
+    const len = v3.distance(longest[0], longest[1]);
+    if (len < 1e-4) continue;
+    const dir = v3.normalize(v3.sub(start, longest[0]));
+    const d = v3.length(dir) > 1e-6 ? dir : v3.normalize(v3.sub(longest[1], longest[0]));
+    b.segs = [[start, v3.add(start, v3.scale(d, len))]];
+  }
 
   const segDist = (p: Vec3, [a, b]: [Vec3, Vec3]) => {
     const ab = v3.sub(b, a), t = Math.max(0, Math.min(1, v3.dot(v3.sub(p, a), ab) / (v3.dot(ab, ab) || 1)));

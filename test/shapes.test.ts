@@ -171,6 +171,6 @@ describe('surfaceLine', () => {
   it('breaks where it misses and throws if it never hits', () => {
     const r = inspect(surfaceLine(body, [[0, 0], [5, 0]], { side: 'front', smooth: false }));
     expect(r.max[0]).toBeLessThan(1.01);
-    expect(() => surfaceLine(body, [[5, 5], [6, 6]], { side: 'front' })).toThrow(/none of the points/);
+    expect(() => surfaceLine(body, [[5, 5], [6, 6]], { side: 'front' })).toThrow(/spans -1..1 and -0.5..0.5/);
   });
 });

@@ -76,8 +76,8 @@ Materials:
 - `standard({ color, roughness, metalness, emissive, emissiveIntensity, clearcoat, clearcoatRoughness, opacity, transparent, map, normalMap, flatShading })`. roughness 0 = mirror, 1 = matte.
 - `unlit({ color, opacity, transparent })`.
 - `looks.plastic(c)`, `looks.matte(c)`, `looks.metal(c)`, `looks.brushed(c)`, `looks.chrome()`, `looks.gold()`, `looks.carPaint(c)`, `looks.ceramic(c)`, `looks.glow(c, intensity)`, `looks.glass(tint, opacity)`.
-- Glass: `looks.glass('#0b0f16', 0.7)` is see-through with full-strength reflections (opacity 0.3 clear, 0.7 tinted car windows). Model windows as real curved shapes (a `loft` cabin, a `lathe` dome) and put something behind them (seats, an interior), or they look empty.
-- Textures (set as `map`): `await loadTexture(url)`, `checkerTexture(colorA, colorB, cells)`, `canvasTexture(width, height, (ctx) => { /* draw with 2D canvas */ })`.
+- Glass: `looks.glass('#0b0f16', 0.7)` is see-through with full-strength reflections (default 0.6 reads as clear glass outdoors; 0.8 tinted car windows). Model windows as real curved shapes (a `loft` cabin, a `lathe` dome) and put something behind them (seats, an interior), or they look empty.
+- Textures (set as `map` on `standard` or `unlit`; on a `box` or `plane` every face reads the right way round seen from outside): `await loadTexture(url)`, `checkerTexture(colorA, colorB, cells)`, `canvasTexture(width, height, (ctx) => { /* draw with 2D canvas */ })`.
 
 Lights (all optional; positions in metres; intensity is physical-ish, try 5–50 for points, 50–200 for spots):
 - `pointLight({ position, color, temperature, intensity, range, radius, bulb, castShadow })`.
@@ -188,7 +188,7 @@ animate(excavator.joints.upper, { value: keyframes(app.time, [[0, 0], [3, 75], [
 
 Part fields (all optional):
 - `shape`: any geometry. Leave it out for an invisible pivot (e.g. a steering pivot with the wheel as its child).
-- `material`: a name from `materials`, a looks name (`'chrome'`, `'gold'`, `'metal'`…), a hex colour, or options. Default: the blueprint's `default`.
+- `material`: any material (`looks.glass(…)`, `unlit({ map })`), a name from `materials`, a looks name (`'chrome'`, `'gold'`, `'metal'`…), a hex colour, or options. Default: the blueprint's `default`.
 - `parent`: the part it's attached to and moves with. Default: the model itself.
 - `position`: where the part's pivot sits in its parent's frame. The pivot is where it hinges, turns or spins.
 - `rotation`: fixed rotation of the part's frame (Euler radians).
@@ -201,7 +201,7 @@ Part fields (all optional):
   - Values are clamped to `min`..`max`. Read and set `model.joints.name.value` (alias `.angle`), or `model.pose({ name: value, … })`.
 - `mirror: 'x'`: also build a twin on the other side, with all its child parts. `Left`/`Right` in the name swap (`wheelFrontLeft` makes `wheelFrontRight`); other names get `Mirror` appended. The same joint value on both twins gives mirror-image motion (both arms raise together). +x is the model's left.
 - `attach: { side, at, inset, align }`: put the pivot on the parent's surface, found by looking at the parent from `side` (`front`, `back`, `left`, `right`, `top`, `bottom`) at two coordinates `at` (x,y for front/back; z,y for left/right; x,z for top/bottom). `align: true` turns the part's +z out of the surface (headlights following a curved nose).
-- `details: [{ shape, material }]`: extra meshes that sit exactly with this part's shape and move with it, each with its own material (surface lines, windows, decals, bolts). Mirrored with the part.
+- `details: [{ shape, material }]`: extra meshes placed exactly like this part's shape (the part's `shapeOffset`, `shapeRotation` and `shapeScale` apply to them too) and move with it, each with its own material (surface lines, windows, decals, bolts). Mirrored with the part.
 - `castShadow`.
 
 After building: `m.parts.name` is each part's node (setting its `position` or `rotation` replaces the blueprint's value; joints move the part on top of it), `m.meshes.name` its mesh (change `.material`), `m.joints.name` its joint. Mistakes throw clear errors (unknown parent or material, loops, impossible limits, attach that misses).
@@ -265,6 +265,12 @@ const hero = model({
 - Arms down from the A-pose: `armLeft: -28`. Wave: `armRight: 110`, `foreRight` swinging between −20 and −75.
 - Walk: `thighLeft = -26 * Math.sin(w)`, `thighRight = -thighLeft`, knees `shinLeft = 45 * Math.max(0, Math.sin(w + 1.6))` (and +π for the right), shoulders swing opposite to their leg, and bob the hips: `hero.parts.hips.position = [0, 0.6 - 0.025 * Math.abs(Math.cos(w)), 0]`. Drive it from `app.onFrame` with `hero.pose({ … })`.
 - Stylised proportions read best: a big head (about 1/3 of the height), small body, chunky hands and feet.
+How the automatic weights work: every part is a bone running from its pivot to its child parts' pivots (and to its own shape, if it has one). An end bone with nothing beyond it (a shin, a finger, a tail tip) continues the way its parent bone points, for the parent's length. Each skin vertex follows the bones nearest to it (up to four), measured relative to each bone's thickness, and blends between them near a joint. So: put a joint wherever the skin should bend, and keep the skin's shape close around its bones.
+- `skins: { body: { shape, material, bones: ['hips', 'spine', …], smooth } }`: `bones` is a list of part names (default: all parts). Leave rigid add-ons (shoes, eyes, hats) out of it.
+- Several skins are fine, e.g. a body and a separate tail or hair, each with its own `bones`. Sink one into the other where they meet, so the seam stays hidden when they bend.
+- Animals (four legs, tails): legs hang straight down from the body, apart from each other; a tail is a chain of 3–4 hinged parts (each a child of the one before, about x to lift and y (`'turn'`) to wag), covered by one skin. The A-pose rule becomes: limbs must not touch each other or the body except where they join it.
+- A skin has one material. Markings (a white muzzle, a chest patch, dark socks) are rigid `blob` parts on the bone they belong to, sunk slightly into the skin so the edges hide.
+- Blob positions in a part's shape are relative to that part's pivot, so subtract the pivot when you reuse model-frame coordinates: `const rel = (p: Vec3, pivot: Vec3): Vec3 => [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]]`.
 - Skins bend on the CPU each frame: keep each skin under about 20k vertices (`blob` detail 0.01–0.015 for a 1.2 m character) and a few skinned characters per scene. Use rigid segments for crowds.
 
 ## Animation (lucent3d)
@@ -386,7 +392,7 @@ With `--model` it also inspects the object (every `model()` in the scene, or all
 - `views.png`: front, left side, back, top and two three-quarter views, framed on the object. Use it to judge shape and proportions: does it look like the real thing from every side?
 - `joints.png`: each joint at its min and max. Look for parts passing through each other or the floor.
 - A parts report: the model's overall size and each part's size and centre in metres (compare with the real object), each joint's range and value, and warnings for parts below the floor or floating (touching nothing).
-Views and sizes are in the model's own frame (front = its +z), even if it is moving or banked in the scene. The joint sheets (`joints-1.png`, …) frame each joint on the parts it moves and look along its axis, so small parts like flaps and fingers show clearly. Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
+Views and sizes are in the model's own frame (front = its +z), even if it is moving or banked in the scene. Everything is posed as at the last `--at` time; each joint sheet then moves just that joint to its min and max, so pick a calm moment of your animation (or a time before it starts) as the last `--at`. The joint sheets (`joints-1.png`, …) frame each joint on the parts it moves and look along its axis, so small parts like flaps and fingers show clearly. Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
 
 ## More
 

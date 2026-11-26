@@ -172,8 +172,8 @@ export const looks = {
   carPaint: (color: Slot<ColorInput> = '#c4002b') => standard({ color, roughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.03 }),
   ceramic: (color: Slot<ColorInput> = '#f4f1ea') => standard({ color, roughness: 0.25, clearcoat: 0.6 }),
   glow: (color: ColorInput = '#ff2e88', intensity = 6) => unlit({ color: Color.from(color).scale(intensity) }),
-  /** See-through glass with full reflections. `opacity` is how much it hides what's behind (0.3 clear, 0.75 tinted). */
-  glass: (tint: ColorInput = '#0d1218', opacity = 0.45) => standard({ color: tint, roughness: 0.02, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1.6, opacity, transparent: true, blending: 'glass' }),
+  /** See-through glass with full reflections. `opacity` is how much it hides what's behind: 0.6 reads as clear glass outdoors, 0.8 as tinted. */
+  glass: (tint: ColorInput = '#0d1218', opacity = 0.6) => standard({ color: tint, roughness: 0.02, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1.6, opacity, transparent: true, blending: 'glass' }),
 };
 
 export const isMaterialReactive = (v: unknown) => isSignal(v) || typeof v === 'function';

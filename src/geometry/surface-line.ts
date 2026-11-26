@@ -71,6 +71,14 @@ export function surfaceLine(on: Geometry, points: readonly Pt[], options: Surfac
     }
     prev = first;
   });
-  if (!idx.length) throw new Error(`[lucent] surfaceLine: none of the points hit the surface seen from the ${options.side}. Check them against its size.`);
+  if (!idx.length) {
+    // Say where the surface actually is in this view's coordinates, so the points can be fixed.
+    const P = on.positions, ax: Record<string, [number, number, string]> = { front: [0, 1, 'x,y'], back: [0, 1, 'x,y'], left: [2, 1, 'z,y'], right: [2, 1, 'z,y'], top: [0, 2, 'x,z'], bottom: [0, 2, 'x,z'] };
+    const [a, b, names] = ax[options.side];
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (let i = 0; i < P.length; i += 3) { a0 = Math.min(a0, P[i + a]); a1 = Math.max(a1, P[i + a]); b0 = Math.min(b0, P[i + b]); b1 = Math.max(b1, P[i + b]); }
+    const f = (x: number) => +x.toFixed(2);
+    throw new Error(`[lucent] surfaceLine: none of the points ${JSON.stringify(points.slice(0, 3))}${points.length > 3 ? '…' : ''} hit the surface seen from the ${options.side}. In (${names}) the surface spans ${f(a0)}..${f(a1)} and ${f(b0)}..${f(b1)}.`);
+  }
   return makeGeometry(pos, nrm, idx);
 }
