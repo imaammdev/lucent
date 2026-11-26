@@ -3,7 +3,7 @@ export interface DemoMeta { title: string; blurb: string; tags: string[] }
 export type DemoModule = { default: (el: HTMLElement) => Promise<unknown> };
 
 export const HIDDEN: string[] = [];
-export const ORDER = ['hello', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model'];
+export const ORDER = ['hello', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
 
 export const META: Record<string, DemoMeta> = {
   lighting: { title: "Lighting lab", blurb: "HDRIs with automatic sun extraction, contact-hardening soft shadows, color temperature and ambient occlusion. Drag the sliders.", tags: ["hdri", "pcss", "gtao", "kelvin"] },
@@ -17,6 +17,7 @@ export const META: Record<string, DemoMeta> = {
   interaction: { title: "Pointer events", blurb: "onClick, onPointerEnter and onPointerLeave on meshes, with signals for state. Click the shapes.", tags: ["interaction", "picking", "signals"] },
   environments: { title: "Environments", blurb: "Studio, sunset, neon, overcast, midnight. Each preset sets reflections, ambient light, the key light and the floor.", tags: ["lighting", "environment"] },
   model: { title: "glTF model", blurb: "A GLB with base color, normal, metal-roughness and emissive maps, sized to the floor in one call. Model: BoomBox (Khronos, CC0).", tags: ["gltf", "textures"] },
+  drive: { title: "Drive", blurb: "An arcade car on a generated circuit, all made in code. WASD or arrows to drive, Space to handbrake; C for camera, N for night with working headlights, P for paint, R to reset.", tags: ["game", "spot lights", "input"] },
 };
 
 export const modules = import.meta.glob<DemoModule>('../examples/demos/*.ts');
