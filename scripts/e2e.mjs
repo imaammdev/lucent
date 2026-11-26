@@ -119,6 +119,8 @@ async function open(url) {
   await p.keyboard.down('KeyW'); await p.waitForTimeout(1300); await p.keyboard.up('KeyW');
   const after = await p.evaluate(() => document.querySelector('.demo-score').textContent);
   check('running into a coin collects it', before === 'Coins 0 / 8' && after === 'Coins 1 / 8', `${before} → ${after}`);
+  check('sound starts after a key press', await p.evaluate(() => __sound.ready));
+  await p.keyboard.press('Space'); await p.waitForTimeout(300);
   check('no errors (playground)', errors.length === 0, errors.join(' | '));
   await p.close();
 }

@@ -1,12 +1,14 @@
 // Playground: a tiny game. Run and jump with WASD/arrows/gamepad and Space; push crates, kick balls, climb the
 // ramp and collect the coins. Input, physics (static walls and ramps, moving crates and balls, a walking
 // character, coin sensors) and a follow camera, in one page.
-import { createApp, mesh, group, roundedBox, sphere, torus, cylinder, standard, looks, input, physics, rng, hsl, type Vec3 } from 'lucent3d';
+import { createApp, mesh, group, roundedBox, sphere, torus, cylinder, standard, looks, input, physics, sound, rng, hsl, type Vec3 } from 'lucent3d';
 
 export default async function (el: HTMLElement) {
   const app = await createApp(el, { environment: 'overcast', controls: false, camera: { position: [0, 7, 11], target: [0, 0, 0], fov: 45 } });
   const keys = input(app);
   const world = physics(app);
+  const audio = sound(app);   // starts on the first key press or click
+  (globalThis as { __sound?: unknown }).__sound = audio;
   const r = rng(11);
 
   // The arena: a low wall around it, a ramp up to a platform, and a couple of blocks. Static (no mass).
@@ -28,12 +30,12 @@ export default async function (el: HTMLElement) {
   for (let i = 0; i < 6; i++) {
     const c = mesh({ geometry: crateGeo, material: wood, position: [-3 + (i % 3) * 0.95, 0.45 + Math.floor(i / 3) * 0.92, -3] });
     app.add(c);
-    world.add(c, { mass: 3, friction: 0.6, bounce: 0 });
+    world.add(c, { mass: 3, friction: 0.6, bounce: 0, onCollide: (_, impact) => { if (impact > 1.5) audio.play('thud', { at: c, volume: Math.min(1, impact / 5) }); } });
   }
   for (let i = 0; i < 5; i++) {
     const b = mesh({ geometry: sphere(0.35), material: looks.plastic(hsl(i / 5, 0.75, 0.55)), position: [r.range(-8, 8), 2 + i, r.range(2, 8)] });
     app.add(b);
-    world.add(b, { shape: 'sphere', mass: 1, bounce: 0.6 });
+    world.add(b, { shape: 'sphere', mass: 1, bounce: 0.6, onCollide: (_, impact) => { if (impact > 1.2) audio.play('hit', { at: b, volume: Math.min(1, impact / 6) }); } });
   }
 
   // The player: a simple figure on a walking character body (origin at its feet).
@@ -63,6 +65,7 @@ export default async function (el: HTMLElement) {
       if (other !== hero.body) return;
       world.remove(sensor);
       app.remove(coin);
+      audio.play(score + 1 === total ? 'powerup' : 'coin', { at: coin.position });
       score++;
       showScore();
     } });
@@ -73,7 +76,7 @@ export default async function (el: HTMLElement) {
   app.onFrame(({ dt }) => {
     const [x, y] = keys.stick();
     hero.move([x, 0, -y], keys.held('run') ? 7 : 4.5);
-    if (keys.pressed('jump')) hero.jump(6);
+    if (keys.pressed('jump') && hero.jump(6)) audio.play('jump', { volume: 0.6 });
     const p = player.position, cam = app.camera.position, k = 1 - Math.exp(-dt * 4);
     const want: Vec3 = [p[0], p[1] + 6, p[2] + 9];
     app.camera.position = [cam[0] + (want[0] - cam[0]) * k, cam[1] + (want[1] - cam[1]) * k, cam[2] + (want[2] - cam[2]) * k];
@@ -82,7 +85,7 @@ export default async function (el: HTMLElement) {
 
   const help = Object.assign(document.createElement('div'), { className: 'help' });
   Object.assign(help.style, { position: 'absolute', left: '50%', bottom: '18px', transform: 'translateX(-50%)', zIndex: '5', padding: '8px 14px', borderRadius: '10px', background: 'rgba(9,9,13,.7)', color: '#ddd', font: '500 13px system-ui, sans-serif', whiteSpace: 'nowrap' });
-  help.textContent = 'WASD / arrows to run · Space to jump · Shift to sprint · gamepad works too';
+  help.textContent = 'WASD / arrows to run · Space to jump · Shift to sprint · gamepad works too · sound on';
   el.append(help);
   el.tabIndex = 0;
   el.focus();

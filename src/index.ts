@@ -31,6 +31,7 @@ export type { PostOptions, ToneMapping } from './renderer/post.js';
 export { OrbitControls, type OrbitOptions } from './controls/orbit.js';
 export * from './anim/index.js';
 export { input, Input, DEFAULT_BINDINGS, type Bindings, type InputOptions } from './game/input.js';
+export { sound, synth, Sound, SYNTHS, type SynthName, type PlayOptions, type LoopOptions, type Loop } from './game/sound.js';
 export { physics, World, Body, Character, type BodyOptions, type CharacterOptions, type WorldOptions, type Hit as PhysicsHit, type ShapeKind } from './game/physics.js';
 export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, type MaterialRef, type Axis, type SkinSpec } from './model/model.js';
 export { loadGLTF, parseGLTF, fitToGround, type GltfResult } from './loaders/gltf.js';

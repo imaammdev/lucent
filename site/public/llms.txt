@@ -379,6 +379,20 @@ world.remove(body)                                      // e.g. after collecting
 - Limits: moving boxes stay upright (no tumbling), there are no hinges or ropes between bodies, and characters don't step up ledges (use ramps or jump). Keep to a few hundred moving bodies.
 - Simple games without physics: compare distances between positions, or use `path.nearest(p)` to keep a vehicle on a road.
 
+Sound: built-in effects made in code (no files needed), your own files, and 3D sound that follows the camera.
+```ts
+import { sound } from 'lucent3d'
+const audio = sound(app)                               // starts on the player's first click or key press (browser rule)
+audio.play('coin')                                     // coin, jump, pop, hit, thud, laser, explosion, click, step, powerup, hurt
+audio.play('hit', { at: ball, volume: impact / 6 })   // 3D: quieter far away, panned as the camera turns; pitch varies a little each time
+const engine = audio.loop('engine', { at: car, pitch: () => 0.6 + speed / 25, volume: 0.5 })   // loops: engine, wind, or a loaded file
+await audio.load('music', '/music.mp3'); audio.loop('music', { volume: 0.3 })
+engine.stop(); audio.volume = 0.5; audio.muted = true
+```
+- Options: `volume`, `pitch` (1 = normal), `vary` (random pitch spread), `at` (a node or [x, y, z]), `near` (metres before it fades).
+- Tie impacts to physics: `world.add(b, { mass: 1, onCollide: (_, impact) => { if (impact > 1.2) audio.play('hit', { at: b, volume: Math.min(1, impact / 6) }) } })` (the threshold stops resting contacts buzzing).
+- Sounds asked for before the first click or key press are skipped; loops start as soon as audio is allowed.
+
 ## Recipes
 
 Car on a road with a chase camera that swings to the side:
