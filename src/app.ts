@@ -369,7 +369,9 @@ export async function createApp(target: string | HTMLElement, options: AppOption
   // Tools such as `lucent check` find the page's apps here.
   const g = globalThis as { __lucentApps?: App[] };
   (g.__lucentApps ??= []).push(app);
-  if (options.autoplay ?? true) app.start();
+  // Tools that drive time themselves (lucent render, check --play) ask every app to start paused at t = 0.
+  const held = (globalThis as { __lucentHoldTime?: boolean }).__lucentHoldTime === true;
+  if ((options.autoplay ?? true) && !held) app.start();
   else app.seek(0);
   return app;
 }

@@ -47,6 +47,13 @@ Point your agent at [`llms.txt`](https://lucent.youget.ai/llms.txt): the whole A
 npx lucent check scene.ts --at 0,2,5   # renders headless, saves screenshots, reports errors and empty or black frames
 ```
 
+## Video
+
+```sh
+npx lucent render scene.ts -o film.mp4 --duration 8 --fps 30 --size 1920x1080
+```
+Steps the scene frame by frame and encodes H.264: the same file renders the same film every time, physics and games included (`--keys` plays a game by script).
+
 ## Time
 
 Scene time is an input: pause it, jump to any moment, or step it by a fixed amount. The same time always draws the same image, which is what video rendering and replays need.

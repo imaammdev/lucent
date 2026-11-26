@@ -367,13 +367,24 @@ c.steer = 0.3; c.spin = metres / Car.WHEEL_RADIUS; c.bodyRoll = 0.03   // drive 
 ```
 Sizes: `Car.LENGTH` 4.32, `Car.WIDTH` 1.96, `Car.HEIGHT` 1.41, `Car.WHEEL_RADIUS` 0.36, `Car.WHEELBASE` 2.68 (metres). A road for it should be at least 6 m wide.
 
-## Time and video frames
+## Video: render a scene to MP4
 
+```sh
+npx lucent render scene.ts -o film.mp4 --duration 8 --fps 30 --size 1920x1080      # 1080x1920 for vertical (Reels, Shorts, TikTok)
+npx lucent render game.ts -o play.mp4 --duration 10 --keys "up@0-3,jump@1.5,left@3-6"   # a game played by a script
+```
+- It steps the scene forward exactly one frame at a time and encodes H.264 with ffmpeg, so the same file renders the same film every time (frame for frame), even with physics. Use `rng(seed)`, never `Math.random`, or that breaks.
+- The scene starts paused at t = 0 (autoplay is held for you); everything moves only as frames are rendered. Animate from `app.time` (keyframes, tween, follow, camera rigs) or `app.onFrame` with `dt`.
+- HTML overlays you add to the page (titles, scores) are in the video. The page is exactly `--size` pixels.
+- Options: `--start <s>` (play this far before recording), `--quality high | medium | draft`, `--ffmpeg <path>` (needs libx264 or libopenh264). No audio is recorded.
+- Before a long render, check frames with `lucent check scene.ts --play --at 0,2,4` (same timing as the render).
+
+In the page itself you can drive time too:
 ```ts
 const app = await createApp('#app', { autoplay: false })   // frame 0, then waits
 app.seek(2.5)                // draw the moment t = 2.5 s (same pixels every time)
 app.step(1 / 30)             // advance one 30 fps frame; use for simulations
-for (let f = 0; f < 150; f++) { await app.renderAt(f / 30); /* capture the canvas */ }
+await app.renderAt(4)        // seek and wait for the GPU, then capture the canvas
 const r = rng(42); r(); r.range(-5, 5); r.int(1, 6); r.pick(['a', 'b']); r.chance(0.3)
 ```
 

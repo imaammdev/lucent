@@ -14,6 +14,20 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HELP = `Usage: lucent check <scene.ts|scene.js> [options]
+       lucent render <scene.ts|scene.js> -o film.mp4 [options]
+
+lucent render: plays the scene forward one frame at a time (deterministic: the same
+file renders the same film every time) and encodes an MP4 with ffmpeg.
+  -o, --output <file>  Output .mp4 (default lucent.mp4)
+  --duration <s>       Seconds to render (default 5)
+  --fps <n>            Frames per second (default 30)
+  --size <WxH>         Frame size (default 1920x1080; 1080x1920 for vertical video)
+  --start <s>          Play this far before recording (default 0)
+  --keys <script>      Press input actions while rendering (as for check)
+  --quality <q>        'high' (default), 'medium' or 'draft'
+  --ffmpeg <path>      ffmpeg to use (or set FFMPEG); needs an H.264 encoder
+
+lucent check:
 
 Renders a scene headless at chosen times and reports problems.
 
@@ -40,12 +54,19 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
   const [cmd, file, ...rest] = argv;
-  const o = { cmd, file, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME };
+  const o = { cmd, file, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
+    output: 'lucent.mp4', duration: 5, fps: 30, start: 0, quality: 'high', ffmpeg: process.env.FFMPEG, sizeSet: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i], v = rest[i + 1];
     if (a === '--at') { o.at = v.split(',').map(Number).filter((n) => Number.isFinite(n)); i++; }
     else if (a === '--out') { o.out = v; i++; }
-    else if (a === '--size') { o.size = v.split('x').map(Number); i++; }
+    else if (a === '--size') { o.size = v.split('x').map(Number); o.sizeSet = true; i++; }
+    else if (a === '-o' || a === '--output') { o.output = v; i++; }
+    else if (a === '--duration') { o.duration = Number(v); i++; }
+    else if (a === '--fps') { o.fps = Number(v); i++; }
+    else if (a === '--start') { o.start = Number(v); i++; }
+    else if (a === '--quality') { o.quality = v; i++; }
+    else if (a === '--ffmpeg') { o.ffmpeg = v; i++; }
     else if (a === '--chrome') { o.chrome = v; i++; }
     else if (a === '--json') o.json = true;
     else if (a === '--model') o.model = true;
@@ -92,6 +113,7 @@ async function check(o) {
   writeFileSync(join(root, 'index.html'), `<!doctype html><html><head><meta charset="utf-8">
 <link rel="icon" href="data:,"><style>html,body{margin:0;height:100%;background:#000}#app{position:fixed;inset:0}</style></head>
 <body><div id="app"></div><script type="module">
+window.__lucentHoldTime = ${o.play || o.cmd === 'render' ? 'true' : 'false'};
 const state = (window.__lucentCheck = { ready: false, error: null });
 try {
   const mod = await import(${JSON.stringify('/@fs' + scene)});
@@ -472,7 +494,118 @@ function print(r) {
   if (r.joints?.length) console.log(`  joints: ${r.joints.join(', ')}`);
 }
 
+/** The first ffmpeg found with an H.264 encoder: libx264 preferred, then OpenH264. */
+async function findEncoder(preferred) {
+  const { execFileSync } = await import('node:child_process');
+  const { homedir } = await import('node:os');
+  const candidates = [preferred, join(homedir(), '.local/share/ffx264/ffmpeg'), 'ffmpeg'].filter(Boolean);
+  for (const bin of candidates) {
+    try {
+      const list = execFileSync(bin, ['-hide_banner', '-encoders'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      if (/\blibx264\b/.test(list)) return { bin, codec: 'libx264' };
+      if (/\blibopenh264\b/.test(list)) return { bin, codec: 'libopenh264' };
+    } catch {}
+  }
+  return null;
+}
+
+/** Render a scene to an MP4: step forward exactly one frame at a time and pipe screenshots into ffmpeg. */
+async function render(o) {
+  const scene = resolve(o.file);
+  if (!existsSync(scene)) { console.error(`No such file: ${o.file}`); process.exit(2); }
+  if (!(o.duration > 0) || !(o.fps > 0)) { console.error('--duration and --fps must be positive numbers.'); process.exit(2); }
+  if (!o.sizeSet) o.size = [1920, 1080];
+  const enc = await findEncoder(o.ffmpeg);
+  if (!enc) { console.error('lucent render needs ffmpeg with an H.264 encoder (libx264 or libopenh264). Install it or pass --ffmpeg <path>.'); process.exit(2); }
+  const { spawn } = await import('node:child_process');
+  const { createServer } = await load('vite');
+  const { chromium } = await load('playwright');
+
+  const root = mkdtempSync(join(tmpdir(), 'lucent-render-'));
+  writeFileSync(join(root, 'index.html'), `<!doctype html><html><head><meta charset="utf-8">
+<link rel="icon" href="data:,"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#app{position:fixed;inset:0}</style></head>
+<body><div id="app"></div><script type="module">
+window.__lucentHoldTime = ${o.play || o.cmd === 'render' ? 'true' : 'false'};
+const state = (window.__lucentCheck = { ready: false, error: null });
+try {
+  const mod = await import(${JSON.stringify('/@fs' + scene)});
+  if (typeof mod.default === 'function') await mod.default(document.getElementById('app'));
+  state.ready = true;
+} catch (e) { state.error = String((e && e.stack) || e); }
+</script></body></html>`);
+  const server = await createServer({
+    root, configFile: false, logLevel: 'silent', resolve: { alias: aliases() },
+    server: { port: 0, host: '127.0.0.1', hmr: false, fs: { allow: [root, dirname(scene), pkgRoot, process.cwd()] } },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  await server.listen();
+  const browser = await chromium.launch({
+    executablePath: o.chrome || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined),
+    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'],
+  });
+  const errors = [];
+  let ok = false;
+  try {
+    const page = await browser.newPage({ viewport: { width: o.size[0], height: o.size[1] }, deviceScaleFactor: 1 });
+    page.on('pageerror', (e) => errors.push(e.stack || e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => window.__lucentCheck && (window.__lucentCheck.ready || window.__lucentCheck.error), null, { timeout: 90000 });
+    const err = await page.evaluate(() => window.__lucentCheck.error);
+    if (err) throw new Error(`The scene failed to load: ${err}`);
+    if (!(await page.evaluate(() => (window.__lucentApps || []).length))) throw new Error("No Lucent app found. Call createApp('#app') in the scene.");
+    if (o.keys.length && !(await page.evaluate(() => (window.__lucentInputs || []).length))) throw new Error('--keys needs the scene to create input(app).');
+    // Take over the clock; stepping (not seeking) keeps physics and games exact too.
+    await page.evaluate(() => window.__lucentApps.forEach((a) => a.pause()));
+    const step = 1 / o.fps;
+    const advance = (to) => page.evaluate(async ({ to, step, keys }) => {
+      const app = window.__lucentApps[0], inp = (window.__lucentInputs || [])[0];
+      const state = (window.__lcKeys ??= keys.map((k) => ({ ...k, on: false })));
+      while (app.time.value < to - 1e-6) {
+        const now = app.time.value;
+        if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
+        app.step(step);
+      }
+      if (app.time.value === 0) app.seek(0);
+      await app.renderer.device.queue.onSubmittedWorkDone();
+    }, { to, step, keys: o.keys });
+    if (o.start > 0) await advance(o.start);
+
+    const crf = { high: 16, medium: 21, draft: 28 }[o.quality] ?? 16;
+    const args = ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(o.fps), '-i', '-',
+      ...(enc.codec === 'libx264' ? ['-c:v', 'libx264', '-preset', o.quality === 'draft' ? 'veryfast' : 'medium', '-crf', String(crf)] : ['-c:v', 'libopenh264', '-b:v', o.quality === 'draft' ? '4M' : '12M']),
+      '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-movflags', '+faststart', resolve(o.output)];
+    const ff = spawn(enc.bin, args, { stdio: ['pipe', 'inherit', 'pipe'] });
+    let ffErr = '';
+    ff.stderr.on('data', (d) => (ffErr += d));
+    const done = new Promise((res) => ff.on('close', res));
+    const frames = Math.round(o.duration * o.fps), t0 = Date.now();
+    for (let f = 0; f < frames; f++) {
+      await advance(o.start + f * step);
+      // JPEG at high quality: ~10x faster to capture than PNG, and invisible once encoded to H.264.
+      const frame = await page.screenshot({ type: 'jpeg', quality: o.quality === 'draft' ? 85 : 96 });
+      if (!ff.stdin.write(frame)) await new Promise((res) => ff.stdin.once('drain', res));
+      if (f % Math.max(1, Math.round(o.fps)) === 0) process.stdout.write(`\r  frame ${f + 1}/${frames}`);
+    }
+    ff.stdin.end();
+    const code = await done;
+    process.stdout.write(`\r  ${frames} frames in ${((Date.now() - t0) / 1000).toFixed(1)} s\n`);
+    if (code !== 0) throw new Error(`ffmpeg failed: ${ffErr.trim().slice(0, 500)}`);
+    ok = true;
+    console.log(`OK  ${o.output}  ${o.size[0]}x${o.size[1]}, ${o.fps} fps, ${o.duration} s (${enc.codec})`);
+    for (const e of errors.slice(0, 5)) console.log(`  page error: ${e.split('\n')[0]}`);
+  } catch (e) {
+    console.log(`PROBLEMS  ${o.file}\n  error: ${String(e.message || e).split('\n').slice(0, 6).join('\n         ')}`);
+  } finally {
+    await browser.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+  return ok;
+}
+
 const o = parseArgs(process.argv.slice(2));
+if (o.cmd === 'render' && o.file) process.exit((await render(o)) ? 0 : 1);
 if (o.cmd !== 'check' || !o.file) { console.log(HELP); process.exit(o.cmd === 'help' || o.cmd === '--help' ? 0 : 2); }
 const report = await check(o);
 if (o.json) console.log(JSON.stringify(report, null, 2)); else print(report);

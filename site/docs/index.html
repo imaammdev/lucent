@@ -99,7 +99,8 @@ import { noise, position } from 'lucent3d/shader'</pre>
         <p>Lucent is built to be written by AI agents as well as people. Point your agent at <a href="/llms.txt"><code>/llms.txt</code></a>: the whole API on one page, the rules that avoid common mistakes, and recipes. Agents (and you) can verify a scene without opening a browser:</p>
 <pre class="code" data-lang="sh">npx lucent check scene.ts --at 0,2,5          # screenshots + a report; exits 1 on problems
 npx lucent check scene.ts --json              # the same report as JSON
-npx lucent check scene.ts --model             # + six views, every joint at its limits, part sizes</pre>
+npx lucent check scene.ts --model             # + six views, every joint at its limits, part sizes
+npx lucent render scene.ts -o film.mp4 --duration 8 --size 1920x1080   # an MP4, identical every time</pre>
         <p>It renders the scene headless at each time and reports errors, scene bounds against the camera, how much of the frame the objects cover, and frames that are black, blown out or show nothing.</p>
 
         <h2 id="time">Time</h2>
