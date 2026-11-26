@@ -102,5 +102,16 @@ async function open(url) {
   check('no errors (time)', errors.length === 0, errors.join(' | '));
   await p.close();
 }
+{ // animation: follow + chase camera + keyframes are all seekable; the scrubber drives time
+  const { p, errors } = await open('/examples/view.html?d=animation&bare');
+  const shot = async (t) => { await p.evaluate((t) => __app.renderAt(t), t); return (await p.locator('canvas').first().screenshot()).toString('base64'); };
+  await p.evaluate(() => __app.pause());
+  const a = await shot(5.5), b2 = await shot(12), c = await shot(5.5);
+  check('animated scene is identical at the same time', a === c && a !== b2);
+  const moved = await p.evaluate(() => { __app.seek(1); const a = [...__app.camera.position]; __app.seek(6); return Math.hypot(...__app.camera.position.map((v, i) => v - a[i])); });
+  check('chase camera follows the pod', moved > 5, moved.toFixed(1) + ' m');
+  check('no errors (animation)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
 await b.close();
 process.exit(fails ? 1 : 0);

@@ -29,6 +29,7 @@ export { getDevice, isWebGPUSupported, WebGPUUnsupportedError } from './renderer
 export type { PostOptions, ToneMapping } from './renderer/post.js';
 
 export { OrbitControls, type OrbitOptions } from './controls/orbit.js';
+export * from './anim/index.js';
 export { loadGLTF, parseGLTF, fitToGround, type GltfResult } from './loaders/gltf.js';
 export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';

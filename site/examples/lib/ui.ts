@@ -56,3 +56,29 @@ export function tabs(el: HTMLElement, names: string[], onPick: (name: string, i:
   el.append(bar);
   return bar;
 }
+
+/** Play/pause and a scrubber over `duration` seconds. Dragging seeks the app, so it only works for time-driven scenes. */
+export function timeline(el: HTMLElement, app: { time: { value: number }; playing: boolean; play(): void; pause(): void; seek(t: number): void }, duration: number) {
+  const bar = document.createElement('div');
+  bar.className = 'demo-timeline';
+  const btn = Object.assign(document.createElement('button'), { type: 'button' });
+  btn.setAttribute('aria-label', 'Play or pause');
+  const input = Object.assign(document.createElement('input'), { type: 'range', min: '0', max: String(duration), step: '0.01', value: '0' });
+  input.setAttribute('aria-label', 'Scene time');
+  const out = document.createElement('output');
+  bar.append(btn, input, out);
+  el.append(bar);
+  btn.onclick = () => (app.playing ? app.pause() : app.play());
+  input.oninput = () => { app.pause(); app.seek(Number(input.value)); };
+  const show = () => {
+    if (!bar.isConnected) return;
+    if (app.playing && app.time.value >= duration) app.seek(0);
+    const t = app.time.value;
+    input.value = String(t);
+    out.textContent = `${t.toFixed(1)} s`;
+    btn.textContent = app.playing ? '❚❚' : '▶';
+    requestAnimationFrame(show);
+  };
+  show();
+  return bar;
+}

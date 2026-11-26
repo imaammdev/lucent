@@ -259,7 +259,7 @@ export class App {
     this.scene.traverse((n) => {
       n.onFrame?.(n, info);
     });
-    this.controls?.update(dt);
+    if (this.controls?.enabled) this.controls.update(dt);
     if (this.pointer || this.hovered) this.updateHover();
     this.renderer.render(this.scene, this.camera, info.time);
   }

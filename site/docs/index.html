@@ -24,6 +24,7 @@
         <a href="#install">Install</a>
         <a href="#create-app">createApp</a>
         <a href="#time">Time</a>
+        <a href="#animation">Animation</a>
         <a href="#scene">Scene graph</a>
         <span class="group">Build</span>
         <a href="#geometry">Geometry</a>
@@ -115,6 +116,58 @@ const x = r.range(-5, 5), n = r.int(1, 6), c = r.pick(['red', 'blue'])</pre>
           <tr><td><code>rng(seed)</code></td><td>Seeded random numbers: <code>r()</code>, <code>r.range(a, b)</code>, <code>r.int(a, b)</code>, <code>r.pick(list)</code>, <code>r.chance(p)</code>.</td></tr>
         </table>
         <p><strong>Rule of thumb:</strong> compute motion from <code>time</code> (<code>angle = time * speed</code>) and it works with <code>seek</code>. Motion added up from <code>dt</code> each frame (physics, a car's speed) only replays exactly when you move forward with <code>step</code>. Use <code>rng</code>, not <code>Math.random</code>.</p>
+
+        <h2 id="animation">Animation</h2>
+        <p>Keyframes, paths and camera rigs are all functions of time, so they play live, and <code>seek</code> can jump anywhere in them. Pass them straight to props.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, group, roundedBox, keyframes, tween, animate, path, follow, chaseCamera } from 'lucent3d'
+
+const app = await createApp('#app')
+const t = app.time
+
+// Keyframes: [time, value] or [time, value, ease]. Numbers, arrays and colors.
+mesh({
+  geometry: roundedBox(1, 1, 1, 0.1),
+  position: keyframes(t, [[0, [0, 0.5, 0]], [2, [3, 0.5, 0]], [3, [3, 2, 0], 'back.out']]),
+  scale: tween(t, 0, 1, { start: 0.2, duration: 0.6, ease: 'back.out' }),
+})
+animate(material, { color: keyframes(t, [[0, '#ff2e88'], [2, '#1b4fd6']], { loop: 'pingpong' }) })
+
+// Paths: a smooth curve through points, measured in metres.
+const road = path([[0, 0, 0], [20, 0, 5], [35, 0, -10], [10, 0, -25]], { closed: true })
+app.add(mesh({ geometry: road.ribbon(6), material: asphalt }))   // a 6 m road along it
+follow(car, road, { time: t, speed: 12 })                         // laps at 12 m/s, facing forward
+
+// Cameras
+chaseCamera(app, car, { distance: 7, height: 2.5, side: keyframes(t, [[0, 0], [4, 4]]) })</pre>
+        <h3>Keyframes</h3>
+        <table>
+          <tr><th>Function</th><th>What it does</th></tr>
+          <tr><td><code>keyframes(time, keys, { ease, loop, delay })</code></td><td>Interpolate through <code>[time, value, ease?]</code> keys. Holds the first value before and the last after. <code>loop: true</code> or <code>'pingpong'</code>. Colors come out as <code>Color</code>.</td></tr>
+          <tr><td><code>tween(time, from, to, { start, duration, ease })</code></td><td>One move between two values.</td></tr>
+          <tr><td><code>animate(object, { field: getter })</code></td><td>Drive fields of anything that isn't created with props: a camera, a material, a light. Returns a stop function.</td></tr>
+          <tr><td><code>k.at(t)</code></td><td>Sample any keyframes directly, without signals.</td></tr>
+        </table>
+        <h3>Eases</h3>
+        <p>GSAP names: <code>'linear'</code>, or <code>power1</code>–<code>power4</code>, <code>sine</code>, <code>expo</code>, <code>circ</code>, <code>back</code>, <code>elastic</code>, <code>bounce</code> with <code>.in</code>, <code>.out</code> or <code>.inOut</code>. The default is <code>'power2.inOut'</code>. A function <code>(t) =&gt; number</code> or <code>cubicBezier(x1, y1, x2, y2)</code> also works. The ease on a key shapes the move <em>into</em> that key.</p>
+        <h3>Paths</h3>
+        <table>
+          <tr><th>Member</th><th>What it does</th></tr>
+          <tr><td><code>path(points, { closed })</code></td><td>A smooth curve through the points (no overshoot at sharp corners).</td></tr>
+          <tr><td><code>.at(u)</code>, <code>.tangent(u)</code>, <code>.frame(u)</code></td><td>Position, direction, or both plus right/up/quaternion at <code>u</code> (0 = start, 1 = end, evenly spaced by distance). <code>…AtDistance(metres)</code> versions too.</td></tr>
+          <tr><td><code>.length</code>, <code>.sample(n)</code>, <code>.nearest(p)</code></td><td>Length in metres, <code>n</code> evenly spaced points, and the closest point to <code>p</code>.</td></tr>
+          <tr><td><code>.curvatureAtDistance(d)</code></td><td>Turn rate in radians per metre, positive to the left. Use it to steer wheels or bank.</td></tr>
+          <tr><td><code>.ribbon(width, { from, to, lift })</code>, <code>.tube(radius)</code></td><td>Geometry along the path: a flat road (or a kerb with <code>from</code>/<code>to</code>), or a pipe.</td></tr>
+        </table>
+        <h3>Following a path</h3>
+        <p><code>follow(node, path, options)</code> moves a node along a path and turns it to face forward (+z forward, +y up). Give <code>speed</code> in metres per second, or a <code>duration</code> per trip with an <code>ease</code>. <code>start</code> delays it, <code>offset</code> (0–1) starts further along, <code>lateral</code> shifts it sideways into a lane, <code>lift</code> raises it. <code>onUpdate</code> receives <code>{ position, forward, distance, u, speed, curvature }</code> each frame, e.g. to roll wheels by <code>distance / radius</code>. It returns a stop function.</p>
+        <h3>Camera rigs</h3>
+        <table>
+          <tr><th>Function</th><th>What it does</th></tr>
+          <tr><td><code>chaseCamera(app, node, { distance, height, side, lookAhead })</code></td><td>Stay behind a moving node, looking ahead. Animate <code>side</code> to swing round it.</td></tr>
+          <tr><td><code>orbitCamera(app, { target, radius, height, speed })</code></td><td>Circle a point or a node at <code>speed</code> degrees per second.</td></tr>
+          <tr><td><code>animate(app.camera, { position, target, fov })</code></td><td>Keyframe the camera yourself.</td></tr>
+        </table>
+        <p>Rigs turn off the orbit controls; set <code>app.controls.enabled = true</code> to hand the camera back to the mouse.</p>
 
         <h2 id="scene">Scene graph</h2>
         <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>

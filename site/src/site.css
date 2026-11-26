@@ -176,7 +176,7 @@ section { position: relative; }
 /* viewer */
 .viewer { height: 100%; overflow: hidden; }
 .viewer #stage { position: fixed; inset: 0; }
-.bare .viewer-bar, .bare .stats, .bare .demo-panel, .bare .demo-tabs { display: none !important; }
+.bare .viewer-bar, .bare .stats, .bare .demo-panel, .bare .demo-tabs, .bare .demo-timeline { display: none !important; }
 .viewer-bar { position: fixed; z-index: 20; left: 16px; right: 16px; top: 16px; display: flex; gap: 10px; align-items: center; pointer-events: none; }
 .viewer-bar > * { pointer-events: auto; }
 .viewer-bar .title { background: rgba(9,9,13,.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 10px 14px; max-width: min(460px, 100%); }
@@ -230,3 +230,10 @@ section { position: relative; }
 .reveal { opacity: 0; transform: translateY(18px); transition: opacity .9s cubic-bezier(.2,.7,.2,1), transform .9s cubic-bezier(.2,.7,.2,1); }
 .reveal.in { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
+
+.demo-timeline { position: absolute; z-index: 5; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); display: grid; grid-template-columns: 36px 1fr 52px; align-items: center; gap: 12px; padding: 8px 14px 8px 8px; background: rgba(9,9,13,.75); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; }
+.demo-timeline button { width: 36px; height: 32px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: var(--text); font: 500 12px/1 var(--sans); cursor: pointer; }
+.demo-timeline button:hover { background: rgba(255,255,255,.14); }
+.demo-timeline input[type=range] { width: 100%; accent-color: var(--pink); }
+.demo-timeline output { font: 400 12px/1 var(--mono); color: var(--text); text-align: right; }
+.demo-timeline ~ .demo-tabs, .demo-tabs.above-timeline { bottom: 72px; }

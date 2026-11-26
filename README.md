@@ -51,6 +51,18 @@ await app.renderAt(4)    // seek and wait for the GPU, then capture
 const r = rng(42)        // seeded randomness instead of Math.random
 ```
 
+## Animation
+
+Keyframes, eases, paths and camera rigs, all driven by time, so they also work with `seek`.
+
+```ts
+const road = path([[0, 0, 0], [20, 0, 5], [35, 0, -10], [10, 0, -25]], { closed: true })
+app.add(mesh({ geometry: road.ribbon(6), material: asphalt }))
+follow(car, road, { time: app.time, speed: 12 })
+chaseCamera(app, car, { distance: 7, height: 2.5 })
+mesh({ geometry: box(), scale: tween(app.time, 0, 1, { duration: 0.6, ease: 'back.out' }) })
+```
+
 ## What's in v0.2
 
 | Area | Included |
