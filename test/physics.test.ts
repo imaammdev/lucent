@@ -88,3 +88,14 @@ describe('physics defaults', () => {
     expect(wall.position[1]).toBe(2); expect(crate.position[1]).toBeCloseTo(0.5, 2);
   });
 });
+
+describe('character push', () => {
+  it('a push carries even while steering, then steering resumes', () => {
+    const w = physics(null), hero = w.character(node([0, 0, 0]), { radius: 0.3, height: 1.6 });
+    run(w, 0.5);
+    for (let i = 0; i < 20; i++) { hero.move([0, 0, 1], 4); if (i === 0) hero.push([0, 4, -8]); w.step(1 / 60); }
+    expect(hero.position[2]).toBeLessThan(-1.5);   // knocked back against its steering
+    for (let i = 0; i < 120; i++) { hero.move([0, 0, 1], 4); w.step(1 / 60); }
+    expect(hero.velocity[2]).toBeGreaterThan(3.5); // walking forward again
+  });
+});

@@ -26,6 +26,10 @@ Options:
                    (views.png), each joint at its limits framed on the parts it
                    moves (joints-N.png), and a parts report (sizes, floating
                    parts, parts below the floor)
+  --play           Run the scene forward frame by frame to each --at time
+                   instead of jumping there (needed for physics and games)
+  --keys <script>  Press input actions while playing: "up@0-2,jump@1.5"
+                   holds up from 0 s to 2 s and taps jump at 1.5 s (implies --play)
   --json           Print the report as JSON
   --chrome <path>  Chrome executable (or set CHROME). Needs WebGPU.
 
@@ -36,7 +40,7 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
   const [cmd, file, ...rest] = argv;
-  const o = { cmd, file, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, chrome: process.env.CHROME };
+  const o = { cmd, file, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i], v = rest[i + 1];
     if (a === '--at') { o.at = v.split(',').map(Number).filter((n) => Number.isFinite(n)); i++; }
@@ -45,6 +49,17 @@ function parseArgs(argv) {
     else if (a === '--chrome') { o.chrome = v; i++; }
     else if (a === '--json') o.json = true;
     else if (a === '--model') o.model = true;
+    else if (a === '--play') o.play = true;
+    else if (a === '--keys') {
+      // "up@0-2,jump@1": hold an action from a time to a time (seconds), or tap it at one time.
+      o.keys = v.split(',').map((spec) => {
+        const m = spec.trim().match(/^([\w-]+)@([\d.]+)(?:-([\d.]+))?$/);
+        if (!m) { console.error(`--keys: "${spec}" should look like up@0-2 (hold) or jump@1 (tap).`); process.exit(2); }
+        const a0 = Number(m[2]), b0 = m[3] !== undefined ? Number(m[3]) : a0 + 1 / 30;
+        return { action: m[1], a: a0, b: b0 };
+      });
+      o.play = true; i++;
+    }
     else { console.error(`Unknown option ${a}\n\n${HELP}`); process.exit(2); }
   }
   return o;
@@ -161,9 +176,23 @@ try {
       if (!report.scene_info.meshes) report.warnings.push('The scene has no meshes.');
       const finite = (v) => v.every((x) => typeof x === 'number' && Number.isFinite(x));
       mkdirSync(o.out, { recursive: true });
+      if (o.play) o.at = [...o.at].sort((a, b) => a - b);
+      if (o.keys.length && !(await page.evaluate(() => (window.__lucentInputs || []).length))) report.errors.push('--keys needs the scene to create input(app); none was found.');
       for (const t of o.at) {
         try {
-          await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);
+          if (o.play) {
+            // Play forward in 1/60 s steps, pressing scripted actions on the way (physics can't jump in time).
+            await page.evaluate(async ({ t, keys }) => {
+              const app = window.__lucentApps[0], inp = (window.__lucentInputs || [])[0];
+              const state = (window.__lcKeys ??= keys.map((k) => ({ ...k, on: false })));
+              while (app.time.value < t - 1e-6) {
+                const now = app.time.value;
+                if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
+                app.step(1 / 60);
+              }
+              await app.renderer.device.queue.onSubmittedWorkDone();
+            }, { t, keys: o.keys });
+          } else await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);
         } catch (e) {
           report.errors.push(`Rendering t=${t}s threw: ${String(e.message || e).replace(/^page\.evaluate: /, '')}`);
           continue;

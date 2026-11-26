@@ -78,6 +78,9 @@ export class Input {
     el.addEventListener('pointerleave', leave);
     el.addEventListener('contextmenu', menu);
     const offFrame = app.onBeforeFrame(() => this.update());
+    // Tools such as `lucent check --keys` find the page's inputs here.
+    const g = globalThis as { __lucentInputs?: Input[] };
+    (g.__lucentInputs ??= []).push(this);
     this.stop = () => {
       removeEventListener('keydown', onKeyDown); removeEventListener('keyup', onKeyUp); removeEventListener('blur', onBlur);
       el.removeEventListener('pointermove', move); el.removeEventListener('pointerdown', pdown); removeEventListener('pointerup', pup);
@@ -86,10 +89,14 @@ export class Input {
     };
   }
 
+  /** Whether a gamepad is connected (show gamepad hints when it is). */
+  gamepad = false;
+
   /** Read gamepads, then work out every action for this frame. */
   private update() {
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = [...pads].find((p) => p && p.connected) ?? null;
+    this.gamepad = !!pad;
     if (pad) {
       for (const [name, i] of Object.entries(PAD_BUTTONS)) {
         const v = pad.buttons[i]?.value ?? 0, key = `pad:${name}`;

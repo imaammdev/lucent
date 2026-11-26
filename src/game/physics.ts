@@ -97,6 +97,7 @@ export class Character {
   velocity: Vec3 = [0, 0, 0];
   private want: Vec3 = [0, 0, 0];
   private jumpSpeed = 0;
+  private stunned = 0;
   constructor(readonly body: Body, readonly options: Required<Pick<CharacterOptions, 'acceleration' | 'airControl' | 'turn'>>) {}
   /** Standing on something. */
   get grounded() { return this.body.grounded; }
@@ -112,9 +113,21 @@ export class Character {
     this.jumpSpeed = speed;
     return true;
   }
+  /**
+   * Shove the character (a knock-back, a bounce pad, wind): adds this velocity in m/s and suspends steering
+   * for `stun` seconds so the shove carries. `hero.push([dx * 6, 4, dz * 6])` knocks it back and up.
+   */
+  push(velocity: Vec3, stun = 0.35) {
+    const b = this.body;
+    b.velocity = v3.add(b.velocity, velocity);
+    if (velocity[1] > 0) b.grounded = false;
+    this.stunned = Math.max(this.stunned, stun);
+  }
   /** @internal */
   steer(dt: number) {
-    const b = this.body, a = this.options.acceleration * (b.grounded ? 1 : this.options.airControl);
+    const b = this.body;
+    if (this.stunned > 0) { this.stunned -= dt; this.velocity = b.velocity; return; }
+    const a = this.options.acceleration * (b.grounded ? 1 : this.options.airControl);
     for (const k of [0, 2] as const) {
       const dv = this.want[k] - b.velocity[k], step = a * dt;
       b.velocity[k] += Math.max(-step, Math.min(step, dv));
