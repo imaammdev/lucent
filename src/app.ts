@@ -82,6 +82,7 @@ export class App {
   timeScale = 1;
 
   private handlers = new Set<FrameHandler>();
+  private beforeHandlers = new Set<FrameHandler>();
   private raf = 0;
   private running = false;
   private visible = true;
@@ -186,6 +187,12 @@ export class App {
     if (this.sunAuto) this.applySun();
   }
 
+  /** @internal Run before every `onFrame` handler (used by input, so presses are ready for game logic). */
+  onBeforeFrame(fn: FrameHandler): () => void {
+    this.beforeHandlers.add(fn);
+    return () => this.beforeHandlers.delete(fn);
+  }
+
   /** Run a function every frame. Returns an unsubscribe function. */
   onFrame(fn: FrameHandler): () => void {
     this.handlers.add(fn);
@@ -255,6 +262,7 @@ export class App {
       this.time.value = info.time;
       this.frame.value = info.frame;
     });
+    for (const h of this.beforeHandlers) h(info);
     for (const h of this.handlers) h(info);
     this.scene.traverse((n) => {
       n.onFrame?.(n, info);

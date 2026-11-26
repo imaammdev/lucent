@@ -334,8 +334,23 @@ const r = rng(42); r(); r.range(-5, 5); r.int(1, 6); r.pick(['a', 'b']); r.chanc
 
 ## Games
 
-- Game loop: `app.onFrame(({ dt, time }) => { … })`. Read input with `addEventListener('keydown' / 'keyup')` into a `Set` of `e.code`.
-- Clicks on objects: `mesh({ …, onClick: (hit) => …, onPointerEnter, onPointerLeave })`; `app.pickAt(x, y)`.
+Input: named actions over keyboard, mouse and gamepad, refreshed at the start of every frame.
+```ts
+import { input } from 'lucent3d'
+const keys = input(app)   // actions: up, down, left, right (WASD, arrows, d-pad, left stick), jump (Space, A), fire (mouse, J, RT), interact (E, Enter, B), run (Shift, LB), pause (Esc, P, Start)
+// or add your own: input(app, { actions: { boost: ['KeyB', 'pad:y'], fire: ['mouse:left'] } })
+app.onFrame(({ dt }) => {
+  const [x, y] = keys.stick()                    // -1..1 each, y = forward/up; normalised on diagonals; analog on a gamepad
+  const turn = keys.axis('left', 'right')        // -1..1
+  if (keys.pressed('jump')) jump()               // once, on the frame it went down (quick taps are never lost)
+  if (keys.held('fire')) fire()
+  if (keys.released('interact')) …
+})
+keys.pointer                                     // { x, y } in pixels, { nx, ny } -1..1 (y up), down, inside
+keys.set('jump', true)                           // press from code: on-screen buttons, scripted tests
+```
+- Binding names: keyboard `KeyboardEvent.code` (`'KeyW'`, `'Space'`, `'ArrowUp'`, `'ShiftLeft'`, `'Digit1'`); `'mouse:left' | 'mouse:right' | 'mouse:middle'`; gamepad `'pad:a' | 'pad:b' | 'pad:x' | 'pad:y' | 'pad:lb' | 'pad:rb' | 'pad:lt' | 'pad:rt' | 'pad:start' | 'pad:select' | 'pad:up' | 'pad:down' | 'pad:left' | 'pad:right'`, sticks `'pad:lstick-left'` … `'pad:rstick-down'`.
+- Game loop: `app.onFrame(({ dt, time }) => { … })`. Clicks on objects: `mesh({ …, onClick: (hit) => … })`, `app.pickAt(x, y)`.
 - Simple collisions: compare distances between positions, or use `path.nearest(p)` to keep a vehicle on a road.
 
 ## Recipes
