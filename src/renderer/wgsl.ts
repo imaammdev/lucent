@@ -1,38 +1,48 @@
-/* WGSL shared by all material programs. Offsets must match layout.ts. */
+/* WGSL shared by the material programs and the ground/background passes. Offsets must match renderer.ts. */
 
-export const MAX_POINT_LIGHTS = 8;
-export const MAX_SOFTBOXES = 4;
+export const CLUSTER = { x: 16, y: 9, z: 24, max: 96 } as const;
 
 export const STRUCTS = /* wgsl */ `
-struct SoftBox { dir: vec4f, color: vec4f }
-struct PointLight { position: vec4f, color: vec4f }
 struct Frame {
   viewProj: mat4x4f,
   view: mat4x4f,
+  proj: mat4x4f,
   invViewProj: mat4x4f,
-  lightViewProj: mat4x4f,
-  cameraPos: vec4f,   // w: time
-  sunDir: vec4f,      // xyz toward the sun, w: intensity (0 = no sun)
-  sunColor: vec4f,    // w: shadows on
-  shadow: vec4f,      // 1/size, softness (texels), bias, normal bias
-  zenith: vec4f,      // w: environment intensity
-  horizon: vec4f,     // w: background blur
-  nadir: vec4f,       // w: background intensity
-  ground: vec4f,      // rgb, w: radius (0 = off)
-  fog: vec4f,         // rgb, w: density
-  resolution: vec4f,  // w, h, 1/w, 1/h
-  counts: vec4f,      // point lights, softboxes, ground y, ground roughness
-  bg: vec4f,          // rgb, w: 0 environment / 1 color / 2 transparent
-  softboxes: array<SoftBox, ${MAX_SOFTBOXES}>,
-  points: array<PointLight, ${MAX_POINT_LIGHTS}>,
+  invProj: mat4x4f,
+  cameraPos: vec4f,    // w: time
+  resolution: vec4f,   // w, h, 1/w, 1/h
+  env: vec4f,          // intensity, cos(-rotation), sin(-rotation), roughness levels - 1
+  bg: vec4f,           // rgb, w: 0 environment / 1 color / 2 transparent
+  bgParams: vec4f,     // blur, intensity, ground y, ground radius (0 = no ground)
+  ground: vec4f,       // rgb, roughness
+  fog: vec4f,          // rgb, density
+  cluster: vec4f,      // near, far, slice scale, slice bias
+  clusterDims: vec4u,  // x, y, z, max lights per cluster
+  counts: vec4u,       // directional lights, total lights, ao on, -
+  cascades: vec4f,     // cascade far distances (view depth)
+  aoParams: vec4f,     // ao intensity, -, -, -
+}
+struct Light {
+  position: vec3f, kind: u32,      // 0 directional, 1 point, 2 spot, 3 rect
+  direction: vec3f, range: f32,    // dir: toward light; spot/rect: where it points
+  color: vec3f, size: f32,         // radiance/intensity; dir: tan(angular radius), point/spot: radius
+  right: vec3f, mask: u32,         // rect tangent; light-linking layers
+  spot: vec2f, area: vec2f,        // cos outer, cos inner; rect half width, half height
+  shadow: i32, shadowCount: u32, softness: f32, pad: f32,
+}
+struct ShadowView {
+  viewProj: mat4x4f,
+  a: vec4f,   // layer, type (0 ortho, 1 perspective), near, far
+  b: vec4f,   // ortho width | tan(half fov), light size, depth bias (NDC), normal bias (texels)
 }
 struct Object {
   model: mat4x4f,
   color: vec4f,
-  emissive: vec4f,
-  pbr: vec4f,       // roughness, metalness, clearcoat, clearcoat roughness
-  params: vec4f,    // env intensity, normal scale, ao from orm, receive shadow
+  emissive: vec4f,   // w: fog on
+  pbr: vec4f,        // roughness, metalness, clearcoat, clearcoat roughness
+  params: vec4f,     // env intensity, normal scale, ao from orm, specular intensity
   uvRepeat: vec4f,
+  mask: vec4u,       // light mask, receive shadow, -, -
   custom: array<vec4f, 8>,
 }
 struct Instance { model: mat4x4f, color: vec4f }
@@ -40,8 +50,23 @@ struct Instance { model: mat4x4f, color: vec4f }
 
 export const FRAME_BINDINGS = /* wgsl */ `
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var shadowMap: texture_depth_2d;
-@group(0) @binding(2) var shadowSampler: sampler_comparison;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var<storage, read> shadowViews: array<ShadowView>;
+@group(0) @binding(3) var<storage, read> clusterCounts: array<u32>;
+@group(0) @binding(4) var<storage, read> clusterIndices: array<u32>;
+@group(0) @binding(5) var<storage, read> shCoeffs: array<vec4f, 9>;
+@group(0) @binding(6) var sunShadows: texture_depth_2d_array;
+@group(0) @binding(7) var localShadows: texture_depth_2d_array;
+@group(0) @binding(8) var shadowCmp: sampler_comparison;
+@group(0) @binding(9) var envCube: texture_cube<f32>;
+@group(0) @binding(10) var envSampler: sampler;
+@group(0) @binding(11) var dfgLut: texture_2d<f32>;
+@group(0) @binding(12) var aoTex: texture_2d<f32>;
+@group(0) @binding(13) var clampSampler: sampler;
+`;
+
+export const SHADOW_PASS_BINDINGS = /* wgsl */ `
+@group(0) @binding(14) var<uniform> shadowCam: mat4x4f;
 `;
 
 export const OBJECT_BINDINGS = /* wgsl */ `
@@ -54,46 +79,47 @@ export const OBJECT_BINDINGS = /* wgsl */ `
 @group(1) @binding(6) var texSampler: sampler;
 `;
 
-/** The analytic environment: sky gradient plus softboxes, blurred by roughness. */
+/** Environment lookups: prefiltered radiance, SH irradiance, background, fog. */
 export const ENVIRONMENT = /* wgsl */ `
-fn lc_env(dir: vec3f, rough: f32) -> vec3f {
-  let r2 = rough * rough;
-  let y = dir.y;
-  let up = pow(saturate(y), mix(0.55, 1.0, r2));
-  var col = mix(frame.horizon.rgb, frame.zenith.rgb, up);
-  let down = saturate(-y * mix(5.0, 1.4, r2));
-  col = mix(col, frame.nadir.rgb, sqrt(down));
-  let blur = 0.012 + r2 * 1.1;
-  let n = u32(frame.counts.y);
-  for (var i = 0u; i < n; i++) {
-    let sb = frame.softboxes[i];
-    let d = sb.dir.xyz;
-    let c = dot(dir, d);
-    let helper = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(d.y) > 0.95);
-    let t = normalize(cross(helper, d));
-    let b = cross(d, t);
-    let inv = 1.0 / max(c, 0.05);
-    let lx = abs(dot(dir, t)) * inv;
-    let ly = abs(dot(dir, b)) * inv;
-    let hx = sb.dir.w;
-    let hy = sb.color.w;
-    let mx = 1.0 - smoothstep(max(hx - blur, 0.0), hx + blur, lx);
-    let my = 1.0 - smoothstep(max(hy - blur, 0.0), hy + blur, ly);
-    let energy = (hx * hy) / ((hx + blur) * (hy + blur));
-    col += sb.color.rgb * mx * my * energy * smoothstep(0.0, 0.25, c);
-  }
-  return col;
+const PI = 3.14159265359;
+
+fn lc_rotY(d: vec3f) -> vec3f {
+  let c = frame.env.y;
+  let s = frame.env.z;
+  return vec3f(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
 }
 
+/** Prefiltered radiance for a perceptual roughness. */
+fn lc_envRadiance(R: vec3f, rough: f32) -> vec3f {
+  return textureSampleLevel(envCube, envSampler, lc_rotY(R), rough * frame.env.w).rgb;
+}
+
+/** Irradiance / PI from L2 spherical harmonics. */
+fn lc_irradiance(N0: vec3f) -> vec3f {
+  let n = lc_rotY(N0);
+  let c = shCoeffs;
+  let e = c[0].rgb * 0.282095
+    + c[1].rgb * 0.488603 * n.y + c[2].rgb * 0.488603 * n.z + c[3].rgb * 0.488603 * n.x
+    + c[4].rgb * 1.092548 * n.x * n.y + c[5].rgb * 1.092548 * n.y * n.z
+    + c[6].rgb * 0.315392 * (3.0 * n.z * n.z - 1.0)
+    + c[7].rgb * 1.092548 * n.x * n.z + c[8].rgb * 0.546274 * (n.x * n.x - n.y * n.y);
+  return max(e, vec3f(0.0));
+}
+
+/** Approximate lit floor color, for the studio sweep behind the real floor. */
 fn lc_groundLit() -> vec3f {
-  let sun = frame.sunColor.rgb * frame.sunDir.w * saturate(frame.sunDir.y) / 3.14159265;
-  return frame.ground.rgb * (lc_env(vec3f(0.0, 1.0, 0.0), 1.0) * frame.zenith.w + sun);
+  var e = lc_irradiance(vec3f(0.0, 1.0, 0.0)) * frame.env.x;
+  for (var i = 0u; i < frame.counts.x; i++) {
+    let l = lights[i];
+    e += l.color * saturate(l.direction.y) / PI;
+  }
+  return frame.ground.rgb * e;
 }
 
 fn lc_background(dir: vec3f) -> vec3f {
   if (frame.bg.w > 0.5) { return frame.bg.rgb; }
-  let sky = lc_env(dir, frame.horizon.w) * frame.nadir.w;
-  if (frame.ground.w <= 0.0) { return sky; }
+  let sky = lc_envRadiance(dir, frame.bgParams.x) * frame.bgParams.y * frame.env.x;
+  if (frame.bgParams.w <= 0.0) { return sky; }
   // With a floor, the backdrop is a seamless studio sweep: floor color below, curving up into the sky.
   let t = smoothstep(-0.05, 0.6, dir.y);
   return mix(lc_groundLit(), sky, t * t * (3.0 - 2.0 * t));
@@ -102,39 +128,129 @@ fn lc_background(dir: vec3f) -> vec3f {
 fn lc_fog(col: vec3f, P: vec3f) -> vec3f {
   if (frame.fog.w <= 0.0) { return col; }
   let d = distance(P, frame.cameraPos.xyz);
-  let f = exp(-d * frame.fog.w);
-  return mix(frame.fog.rgb, col, f);
+  return mix(frame.fog.rgb, col, exp(-d * frame.fog.w));
 }
 `;
 
-export const SHADOW = /* wgsl */ `
-fn lc_shadow(P: vec3f, N: vec3f, fragXY: vec2f, spread: f32) -> f32 {
-  if (frame.sunColor.w < 0.5) { return 1.0; }
-  let L = frame.sunDir.xyz;
-  let NoL = saturate(dot(N, L));
-  let p = P + N * frame.shadow.w * (1.0 - NoL + 0.2) * spread;
-  let lp = frame.lightViewProj * vec4f(p, 1.0);
-  let ndc = lp.xyz / lp.w;
-  let suv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-  if (any(suv < vec2f(0.0)) || any(suv > vec2f(1.0)) || ndc.z > 1.0) { return 1.0; }
-  let z = ndc.z - frame.shadow.z * spread;
-  let ign = fract(52.9829189 * fract(dot(fragXY, vec2f(0.06711056, 0.00583715))));
-  let rot = ign * 6.2831853;
-  let radius = frame.shadow.y * frame.shadow.x * spread;
-  var sum = 0.0;
-  for (var i = 0; i < 16; i++) {
-    let fi = f32(i);
-    let r = sqrt((fi + 0.5) / 16.0) * radius;
-    let a = fi * 2.39996323 + rot;
-    sum += textureSampleCompareLevel(shadowMap, shadowSampler, suv + vec2f(cos(a), sin(a)) * r, z);
+export const SHADOWS = /* wgsl */ `
+fn lc_ign(p: vec2f) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn lc_vogel(i: u32, n: u32, rot: f32) -> vec2f {
+  let fi = f32(i);
+  let r = sqrt((fi + 0.5) / f32(n));
+  let a = fi * 2.39996323 + rot;
+  return vec2f(cos(a), sin(a)) * r;
+}
+
+fn lc_linearDepth(z: f32, sv: ShadowView) -> f32 {
+  let n = sv.a.z;
+  let f = sv.a.w;
+  if (sv.a.y < 0.5) { return n + z * (f - n); }
+  return n * f / (f - z * (f - n));
+}
+
+fn lc_shadowLoad(local: bool, layer: i32, uv: vec2f) -> f32 {
+  if (local) {
+    let s = vec2i(textureDimensions(localShadows));
+    return textureLoad(localShadows, clamp(vec2i(uv * vec2f(s)), vec2i(0), s - 1), layer, 0);
   }
-  return sum / 16.0;
+  let s = vec2i(textureDimensions(sunShadows));
+  return textureLoad(sunShadows, clamp(vec2i(uv * vec2f(s)), vec2i(0), s - 1), layer, 0);
+}
+
+fn lc_shadowCompare(local: bool, layer: i32, uv: vec2f, z: f32) -> f32 {
+  if (local) { return textureSampleCompareLevel(localShadows, shadowCmp, uv, layer, z); }
+  return textureSampleCompareLevel(sunShadows, shadowCmp, uv, layer, z);
+}
+
+/**
+ * Percentage-closer soft shadows: search for blockers, estimate the penumbra
+ * from the light's physical size, then filter. Shadows are sharp where an
+ * object touches the ground and soften with distance.
+ */
+fn lc_pcss(index: u32, local: bool, P: vec3f, N: vec3f, L: vec3f, fragXY: vec2f, softness: f32) -> f32 {
+  let sv = shadowViews[index];
+  let layer = i32(sv.a.x);
+  let ortho = sv.a.y < 0.5;
+  var size: f32;
+  if (local) { size = f32(textureDimensions(localShadows).x); } else { size = f32(textureDimensions(sunShadows).x); }
+  let texel = 1.0 / size;
+
+  // Normal offset, in world units of one shadow texel at this point.
+  let c0 = sv.viewProj * vec4f(P, 1.0);
+  var texelWorld = sv.b.x * texel;
+  if (!ortho) { texelWorld = 2.0 * c0.w * sv.b.x * texel; }
+  let NoL = saturate(dot(N, L));
+  let offset = N * texelWorld * sv.b.w * (1.0 - NoL * 0.75);
+  let clip = sv.viewProj * vec4f(P + offset, 1.0);
+  let ndc = clip.xyz / clip.w;
+  let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z > 1.0 || ndc.z < 0.0) { return 1.0; }
+  let zRef = ndc.z - sv.b.z;
+  let dR = lc_linearDepth(ndc.z, sv);
+  let lightSize = sv.b.y * softness;
+  let rot = lc_ign(fragXY) * 6.2831853;
+
+  // 1. Blocker search.
+  var search: f32;
+  if (ortho) { search = lightSize * (dR - sv.a.z) / sv.b.x; }
+  else { search = lightSize * (dR - sv.a.z) / (dR * 2.0 * sv.a.z * sv.b.x); }
+  search = clamp(search, texel * 2.0, texel * 40.0);
+  var blockers = 0.0;
+  var sumB = 0.0;
+  for (var i = 0u; i < 16u; i++) {
+    let d = lc_shadowLoad(local, layer, uv + lc_vogel(i, 16u, rot) * search);
+    if (d < zRef) {
+      sumB += lc_linearDepth(d, sv);
+      blockers += 1.0;
+    }
+  }
+  if (blockers < 1.0) { return 1.0; }
+  let dB = sumB / blockers;
+
+  // 2. Penumbra from similar triangles, 3. filter.
+  var pen: f32;
+  if (ortho) { pen = lightSize * (dR - dB) / sv.b.x; }
+  else { pen = lightSize * (dR - dB) / max(dB, 1e-4) / (2.0 * dR * sv.b.x); }
+  let radius = clamp(pen, texel * 1.25, texel * 56.0);
+  var sum = 0.0;
+  for (var i = 0u; i < 24u; i++) {
+    sum += lc_shadowCompare(local, layer, uv + lc_vogel(i, 24u, rot + 1.7) * radius, zRef);
+  }
+  return sum / 24.0;
+}
+
+/** Cascaded sun shadows, blended across cascade borders and faded out at the end. */
+fn lc_dirShadow(l: Light, P: vec3f, N: vec3f, fragXY: vec2f) -> f32 {
+  let viewZ = -(frame.view * vec4f(P, 1.0)).z;
+  let count = l.shadowCount;
+  var ci = 0u;
+  for (; ci < count; ci++) {
+    if (viewZ < frame.cascades[ci]) { break; }
+  }
+  if (ci >= count) { return 1.0; }
+  let base = u32(l.shadow);
+  let s0 = lc_pcss(base + ci, false, P, N, l.direction, fragXY, l.softness);
+  let end = frame.cascades[ci];
+  var start = 0.0;
+  if (ci > 0u) { start = frame.cascades[ci - 1u]; }
+  let t = smoothstep(end - (end - start) * 0.12, end, viewZ);
+  if (t <= 0.0) { return s0; }
+  if (ci + 1u < count) { return mix(s0, lc_pcss(base + ci + 1u, false, P, N, l.direction, fragXY, l.softness), t); }
+  return mix(s0, 1.0, t);
+}
+
+fn lc_pointFace(d: vec3f) -> u32 {
+  let a = abs(d);
+  if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x > 0.0); }
+  if (a.y >= a.z) { return select(3u, 2u, d.y > 0.0); }
+  return select(5u, 4u, d.z > 0.0);
 }
 `;
 
 export const LIGHTING = /* wgsl */ `
-const PI = 3.14159265;
-
 struct Surf {
   albedo: vec3f,
   alpha: f32,
@@ -145,6 +261,19 @@ struct Surf {
   ao: f32,
   cc: f32,
   ccRough: f32,
+  specular: f32,
+}
+
+struct Ctx {
+  N: vec3f,
+  V: vec3f,
+  NoV: f32,
+  f0: vec3f,
+  diff: vec3f,
+  a: f32,
+  comp: vec3f,   // multiple-scattering energy compensation for direct light
+  cc: f32,
+  ccA: f32,
 }
 
 fn lc_D(NoH: f32, a: f32) -> f32 {
@@ -153,7 +282,7 @@ fn lc_D(NoH: f32, a: f32) -> f32 {
   return a2 / (PI * f * f + 1e-7);
 }
 
-fn lc_V(NoV: f32, NoL: f32, a: f32) -> f32 {
+fn lc_Vis(NoV: f32, NoL: f32, a: f32) -> f32 {
   let a2 = a * a;
   let gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
   let gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
@@ -164,72 +293,202 @@ fn lc_F(f0: vec3f, VoH: f32) -> vec3f {
   return f0 + (vec3f(1.0) - f0) * pow(1.0 - VoH, 5.0);
 }
 
-fn lc_envBRDF(f0: vec3f, NoV: f32, r: f32) -> vec3f {
-  let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
-  let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
-  let rr = r * c0 + c1;
-  let a004 = min(rr.x * rr.x, exp2(-9.28 * NoV)) * rr.x + rr.y;
-  let AB = vec2f(-1.04, 1.04) * a004 + rr.zw;
-  return f0 * AB.x + AB.y;
+/** Specular lobe toward Ls, with an (optionally widened) roughness. */
+fn lc_spec(c: Ctx, Ls: vec3f, a: f32) -> vec3f {
+  let H = normalize(c.V + Ls);
+  let NoL = saturate(dot(c.N, Ls));
+  let NoH = saturate(dot(c.N, H));
+  let VoH = saturate(dot(c.V, H));
+  return lc_D(NoH, a) * lc_Vis(c.NoV, NoL, a) * lc_F(c.f0, VoH) * c.comp;
 }
 
-fn lc_direct(s: Surf, f0: vec3f, V: vec3f, L: vec3f, radiance: vec3f) -> vec3f {
-  let N = s.N;
-  let NoL = saturate(dot(N, L));
-  if (NoL <= 0.0) { return vec3f(0.0); }
-  let H = normalize(V + L);
-  let NoV = max(dot(N, V), 1e-4);
-  let NoH = saturate(dot(N, H));
-  let VoH = saturate(dot(V, H));
-  let a = max(s.rough * s.rough, 0.002);
-  let F = lc_F(f0, VoH);
-  let spec = lc_D(NoH, a) * lc_V(NoV, NoL, a) * F;
-  let diff = (vec3f(1.0) - F) * s.albedo * (1.0 - s.metal) / PI;
-  var out = (diff + spec) * radiance * NoL;
-  if (s.cc > 0.0) {
-    let ac = max(s.ccRough * s.ccRough, 0.002);
-    let Fc = lc_F(vec3f(0.04), VoH).x * s.cc;
-    out = out * (1.0 - Fc) + vec3f(lc_D(NoH, ac) * lc_V(NoV, NoL, ac) * Fc) * radiance * NoL;
+/**
+ * Light arriving with irradiance E (already including the cosine term).
+ * Diffuse uses the light's true direction; specular uses Ls, the most
+ * representative point on the light's surface, with energy normalization.
+ */
+fn lc_lobe(c: Ctx, Ls: vec3f, E: vec3f, aSpec: f32) -> vec3f {
+  let norm = (c.a * c.a) / (aSpec * aSpec);
+  var out = (c.diff / PI + lc_spec(c, Ls, c.a) * norm) * E;
+  if (c.cc > 0.0) {
+    let H = normalize(c.V + Ls);
+    let VoH = saturate(dot(c.V, H));
+    let Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * c.cc;
+    let NoL = saturate(dot(c.N, Ls));
+    let ccSpec = lc_D(saturate(dot(c.N, H)), c.ccA) * lc_Vis(c.NoV, NoL, c.ccA) * Fc;
+    out = out * (1.0 - Fc) + ccSpec * E;
   }
   return out;
 }
 
-fn lc_shade(s: Surf, P: vec3f, V: vec3f, fragXY: vec2f, receiveShadow: f32, envI: f32) -> vec3f {
-  let N = s.N;
-  let NoV = max(dot(N, V), 1e-4);
-  let rough = clamp(s.rough, 0.02, 1.0);
-  let f0 = mix(vec3f(0.04), s.albedo, s.metal);
+fn lc_window(d2: f32, range: f32) -> f32 {
+  let r = d2 / (range * range);
+  let w = saturate(1.0 - r * r);
+  return w * w;
+}
+
+/** Sphere light: representative point on the sphere for the reflection ray. */
+fn lc_sphereLight(c: Ctx, l: Light, P: vec3f, R: vec3f) -> vec3f {
+  let toL = l.position - P;
+  let d2 = max(dot(toL, toL), 1e-6);
+  let dist = sqrt(d2);
+  let Ld = toL / dist;
+  let NoL = saturate(dot(c.N, Ld));
+  if (NoL <= 0.0 && l.size <= 0.0) { return vec3f(0.0); }
+  var atten = lc_window(d2, l.range) / max(d2, l.size * l.size);
+  if (l.kind == 2u) {
+    let cd = dot(-Ld, l.direction);
+    let t = saturate((cd - l.spot.x) / max(l.spot.y - l.spot.x, 1e-4));
+    atten *= t * t;
+  }
+  if (atten <= 0.0) { return vec3f(0.0); }
+  let centerToRay = dot(toL, R) * R - toL;
+  let closest = toL + centerToRay * saturate(l.size / max(length(centerToRay), 1e-5));
+  let Ls = normalize(closest);
+  let aSpec = saturate(c.a + l.size / (2.0 * dist));
+  return lc_lobe(c, Ls, l.color * atten * NoL, aSpec);
+}
+
+/** Directional light with an angular size (a disk, like the sun). */
+fn lc_diskLight(c: Ctx, l: Light, R: vec3f) -> vec3f {
+  let D = l.direction;
+  let NoL = saturate(dot(c.N, D));
+  if (NoL <= 0.0) { return vec3f(0.0); }
+  let sinA = l.size / sqrt(1.0 + l.size * l.size);
+  let cosA = sqrt(1.0 - sinA * sinA);
+  let DoR = dot(D, R);
+  let S = R - DoR * D;
+  var Ls = R;
+  if (DoR < cosA) { Ls = normalize(cosA * D + normalize(S + vec3f(1e-6)) * sinA); }
+  let aSpec = saturate(c.a + sinA * 0.5);
+  return lc_lobe(c, Ls, l.color * NoL, aSpec);
+}
+
+fn lc_edge(v1: vec3f, v2: vec3f, N: vec3f) -> f32 {
+  let x = clamp(dot(v1, v2), -0.9999, 0.9999);
+  let theta = acos(x);
+  let cr = cross(v1, v2);
+  return theta * dot(normalize(cr + vec3f(1e-7)), N);
+}
+
+/** Rectangular area light: exact Lambert form factor for diffuse, representative point for specular. */
+fn lc_rectLight(c: Ctx, l: Light, P: vec3f, R: vec3f) -> vec3f {
+  let n = l.direction;
+  if (dot(P - l.position, n) <= 0.0) { return vec3f(0.0); }
+  let up = cross(n, l.right);
+  let ex = l.right * l.area.x;
+  let ey = up * l.area.y;
+  let p0 = normalize(l.position - ex - ey - P);
+  let p1 = normalize(l.position + ex - ey - P);
+  let p2 = normalize(l.position + ex + ey - P);
+  let p3 = normalize(l.position - ex + ey - P);
+  // Corners run counter-clockwise as seen from the lit side, which makes the edge sum negative.
+  let ff = max(0.0, -(lc_edge(p0, p1, c.N) + lc_edge(p1, p2, c.N) + lc_edge(p2, p3, c.N) + lc_edge(p3, p0, c.N)) / (2.0 * PI));
+  if (ff <= 0.0) { return vec3f(0.0); }
+  let toC = l.position - P;
+  let d2 = max(dot(toC, toC), 1e-6);
+  let atten = lc_window(d2, l.range);
+  // Representative point: where the reflection ray meets the light's plane, clamped to the rectangle.
+  let denom = dot(R, n);
+  var rp = l.position;
+  if (denom < -1e-4) {
+    let t = dot(l.position - P, n) / denom;
+    let hit = P + R * max(t, 0.0) - l.position;
+    rp = l.position + l.right * clamp(dot(hit, l.right), -l.area.x, l.area.x) + up * clamp(dot(hit, up), -l.area.y, l.area.y);
+  }
+  let Ls = normalize(rp - P);
+  let aSpec = saturate(c.a + sqrt(l.area.x * l.area.y) / (2.0 * sqrt(d2)));
+  return lc_lobe(c, Ls, l.color * PI * ff * atten, aSpec);
+}
+
+fn lc_clusterIndex(fragXY: vec2f, viewZ: f32) -> u32 {
+  let dims = frame.clusterDims;
+  let x = min(u32(fragXY.x * f32(dims.x) * frame.resolution.z), dims.x - 1u);
+  let y = min(u32(fragXY.y * f32(dims.y) * frame.resolution.w), dims.y - 1u);
+  let z = u32(clamp(log(max(viewZ, 1e-4)) * frame.cluster.z + frame.cluster.w, 0.0, f32(dims.z - 1u)));
+  return x + y * dims.x + z * dims.x * dims.y;
+}
+
+fn lc_specularOcclusion(NoV: f32, ao: f32, a: f32) -> f32 {
+  return saturate(pow(NoV + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao);
+}
+
+/**
+ * Full shading: every light (cluster-culled), PCSS shadows, image-based
+ * lighting with multiple-scattering compensation, clearcoat and AO.
+ * Ng is the geometric normal (used to offset shadow lookups).
+ */
+fn lc_shade(s: Surf, P: vec3f, V: vec3f, Ng: vec3f, fragXY: vec2f, mask: u32, receive: bool, envI: f32) -> vec3f {
+  var c: Ctx;
+  c.N = s.N;
+  c.V = V;
+  c.NoV = max(dot(s.N, V), 1e-4);
+  let rough = clamp(s.rough, 0.03, 1.0);
+  c.a = rough * rough;
+  c.f0 = mix(vec3f(0.04 * s.specular), s.albedo, s.metal);
+  c.diff = s.albedo * (1.0 - s.metal);
+  c.cc = s.cc;
+  c.ccA = max(s.ccRough * s.ccRough, 0.002);
+  let dfg = textureSampleLevel(dfgLut, clampSampler, vec2f(c.NoV, rough), 0.0).xy;
+  let Ess = dfg.x + dfg.y;
+  c.comp = 1.0 + c.f0 * (1.0 / max(Ess, 1e-3) - 1.0);
+  let R = reflect(-V, s.N);
+
+  // Screen-space ambient occlusion (indirect light only).
+  var ao = s.ao;
+  if (frame.counts.z > 0u) {
+    let ssao = textureSampleLevel(aoTex, clampSampler, fragXY * frame.resolution.zw, 0.0).r;
+    ao = min(ao, mix(1.0, ssao, frame.aoParams.x));
+  }
+
   var col = vec3f(0.0);
 
-  if (frame.sunDir.w > 0.0) {
+  // Directional lights (not clustered).
+  for (var i = 0u; i < frame.counts.x; i++) {
+    let l = lights[i];
+    if ((l.mask & mask) == 0u) { continue; }
     var sh = 1.0;
-    if (receiveShadow > 0.5) { sh = lc_shadow(P, N, fragXY, 1.0); }
-    col += lc_direct(s, f0, V, frame.sunDir.xyz, frame.sunColor.rgb * frame.sunDir.w * sh);
+    if (receive && l.shadow >= 0) { sh = lc_dirShadow(l, P, Ng, fragXY); }
+    if (sh > 0.0) { col += lc_diskLight(c, l, R) * sh; }
   }
 
-  let np = u32(frame.counts.x);
-  for (var i = 0u; i < np; i++) {
-    let pl = frame.points[i];
-    let toL = pl.position.xyz - P;
-    let d2 = max(dot(toL, toL), 1e-4);
-    let range = pl.position.w;
-    let ratio = d2 / (range * range);
-    let win = saturate(1.0 - ratio * ratio);
-    col += lc_direct(s, f0, V, toL * inverseSqrt(d2), pl.color.rgb * win * win / d2);
+  // Local lights from this pixel's cluster.
+  let viewZ = -(frame.view * vec4f(P, 1.0)).z;
+  let ci = lc_clusterIndex(fragXY, viewZ);
+  let n = min(clusterCounts[ci], frame.clusterDims.w);
+  for (var j = 0u; j < n; j++) {
+    let l = lights[clusterIndices[ci * frame.clusterDims.w + j]];
+    if ((l.mask & mask) == 0u) { continue; }
+    var contrib: vec3f;
+    if (l.kind == 3u) { contrib = lc_rectLight(c, l, P, R); }
+    else { contrib = lc_sphereLight(c, l, P, R); }
+    if (receive && l.shadow >= 0 && any(contrib > vec3f(0.0))) {
+      var view = u32(l.shadow);
+      var Ldir = normalize(l.position - P);
+      if (l.kind == 1u) { view += lc_pointFace(P - l.position); }
+      contrib *= lc_pcss(view, true, P, Ng, Ldir, fragXY, l.softness);
+    }
+    col += contrib;
   }
 
-  let R = reflect(-V, N);
-  let k = envI * frame.zenith.w;
-  let spec = lc_env(R, rough) * lc_envBRDF(f0, NoV, rough);
-  let diff = lc_env(N, 1.0) * s.albedo * (1.0 - s.metal);
-  // horizon occlusion keeps reflections from leaking below the surface
-  let horizon = saturate(1.0 + dot(R, N));
-  col += (diff + spec * horizon * horizon) * s.ao * k;
-
+  // Image-based lighting with multiple scattering (Fdez-Aguera 2019).
+  let k = envI * frame.env.x;
+  let Rd = normalize(mix(s.N, R, (1.0 - c.a) * (sqrt(1.0 - c.a) + c.a)));
+  let radiance = lc_envRadiance(Rd, rough);
+  let irr = lc_irradiance(s.N);
+  let FssEss = c.f0 * dfg.x + dfg.y;
+  let Ems = 1.0 - Ess;
+  let Favg = c.f0 + (1.0 - c.f0) / 21.0;
+  let Fms = FssEss * Favg / (1.0 - Ems * Favg);
+  let specAO = lc_specularOcclusion(c.NoV, ao, c.a);
+  let horizon = saturate(1.0 + dot(R, Ng));
+  var indirect = FssEss * radiance * specAO * horizon * horizon
+    + (Fms * Ems + c.diff * (1.0 - FssEss - Fms * Ems)) * irr * ao;
   if (s.cc > 0.0) {
-    let Fc = lc_F(vec3f(0.04), NoV).x * s.cc;
-    col = col * (1.0 - Fc) + lc_env(R, s.ccRough) * Fc * k * s.ao;
+    let Fc = (0.04 + 0.96 * pow(1.0 - c.NoV, 5.0)) * s.cc;
+    indirect = indirect * (1.0 - Fc) + lc_envRadiance(reflect(-V, s.N), s.ccRough) * Fc * specAO;
   }
+  col += indirect * k;
   return col + s.emissive;
 }
 
@@ -242,6 +501,14 @@ fn lc_perturb(N: vec3f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, mapN: 
   if (m < 1e-12) { return N; }
   let invmax = inverseSqrt(m);
   return normalize(mat3x3f(T * invmax, B * invmax, N) * mapN);
+}
+
+/** Specular anti-aliasing (Tokuyoshi & Kaplanyan): widen roughness where normals vary within a pixel. */
+fn lc_specularAA(rough: f32, dndx: vec3f, dndy: vec3f) -> f32 {
+  let variance = 0.25 * (dot(dndx, dndx) + dot(dndy, dndy));
+  let kernel = min(2.0 * variance, 0.18);
+  let a = rough * rough;
+  return sqrt(sqrt(saturate(a * a + kernel)));
 }
 `;
 
@@ -273,13 +540,13 @@ export const GROUND_SHADER = /* wgsl */ `
 ${STRUCTS}
 ${FRAME_BINDINGS}
 ${ENVIRONMENT}
-${SHADOW}
+${SHADOWS}
 ${LIGHTING}
 struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> GOut {
-  var corners = array<vec2f, 6>(vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(-1, 1), vec2f(1, -1), vec2f(1, 1));
-  let c = corners[i] * frame.ground.w * 1.05;
-  let world = vec3f(c.x, frame.counts.z, c.y);
+  var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let c = corners[i] * frame.bgParams.w * 1.05;
+  let world = vec3f(c.x, frame.bgParams.z, c.y);
   var o: GOut;
   o.clip = frame.viewProj * vec4f(world, 1.0);
   o.world = world;
@@ -289,26 +556,29 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
   let P = in.world;
   let N = vec3f(0.0, 1.0, 0.0);
   let V = normalize(frame.cameraPos.xyz - P);
-  let d = length(P.xz) / frame.ground.w;
+  let d = length(P.xz) / frame.bgParams.w;
   let fade = smoothstep(0.2, 1.0, d);
-  let contact = lc_shadow(P, N, in.clip.xy, 7.0);
-  if (frame.bg.w > 1.5) {
-    // transparent background: a shadow catcher
-    let sun = lc_shadow(P, N, in.clip.xy, 1.0);
-    let dark = (1.0 - sun * 0.55 - contact * 0.45) * (1.0 - fade);
-    return vec4f(0.0, 0.0, 0.0, saturate(dark) * 0.6);
-  }
   var s: Surf;
   s.albedo = frame.ground.rgb;
   s.alpha = 1.0;
-  s.rough = frame.counts.w;
+  s.rough = frame.ground.w;
   s.metal = 0.0;
   s.emissive = vec3f(0.0);
   s.N = N;
-  s.ao = mix(1.0, contact, 0.65);
+  s.ao = 1.0;
   s.cc = 0.0;
   s.ccRough = 0.0;
-  var col = lc_shade(s, P, V, in.clip.xy, 1.0, 1.0);
+  s.specular = 0.5;
+  if (frame.bg.w > 1.5) {
+    // Transparent background: a shadow catcher. Compare lit vs unshadowed-by-geometry.
+    var white = s;
+    white.albedo = vec3f(1.0);
+    let lit = lc_shade(white, P, V, N, in.clip.xy, 0xffffffffu, true, 1.0);
+    let open = lc_shade(white, P, V, N, in.clip.xy, 0xffffffffu, false, 1.0);
+    let ratio = dot(lit, vec3f(0.333)) / max(dot(open, vec3f(0.333)), 1e-4);
+    return vec4f(0.0, 0.0, 0.0, saturate(1.0 - ratio) * (1.0 - fade) * 0.75);
+  }
+  var col = lc_shade(s, P, V, N, in.clip.xy, 0xffffffffu, true, 1.0);
   col = lc_fog(col, P);
   return vec4f(mix(col, lc_background(-V), fade), 1.0);
 }

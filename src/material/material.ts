@@ -47,6 +47,8 @@ export interface StandardOptions extends MaterialOptions {
   emissiveMap?: Texture | null;
   /** Strength of environment reflections and ambient light. Default 1. */
   envIntensity?: MaybeReactive<number>;
+  /** Scales reflectance of non-metals (1 = 4%, the usual value). 0 removes reflections. */
+  specularIntensity?: MaybeReactive<number>;
   /** Faceted look: normals from screen-space derivatives. */
   flatShading?: boolean;
 }
@@ -123,6 +125,7 @@ export class StandardMaterial extends Material {
   occlusionFromMetalRoughness = false;
   emissiveMap: Texture | null = null;
   envIntensity = 1;
+  specularIntensity = 1;
   flatShading = false;
 
   constructor(o: StandardOptions = {}) {
@@ -135,6 +138,7 @@ export class StandardMaterial extends Material {
     this.setSlot<number>('clearcoat', o.clearcoat, (v) => (this.clearcoat = v));
     this.setSlot<number>('clearcoatRoughness', o.clearcoatRoughness, (v) => (this.clearcoatRoughness = v));
     this.setSlot<number>('envIntensity', o.envIntensity, (v) => (this.envIntensity = v));
+    this.setSlot<number>('specularIntensity', o.specularIntensity, (v) => (this.specularIntensity = v));
     if (o.normalMap) this.normalMap = o.normalMap;
     if (o.normalScale !== undefined) this.normalScale = o.normalScale;
     if (o.metalRoughnessMap) this.metalRoughnessMap = o.metalRoughnessMap;

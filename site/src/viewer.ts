@@ -1,12 +1,13 @@
 import type { App } from 'lucent3d';
 import { highlight } from './highlight';
-import { META, modules, path, sources, ORDER } from './demos';
+import { META, modules, path, sources, ORDER, HIDDEN } from './demos';
 
 const params = new URLSearchParams(location.search);
 const name = params.get('d') ?? 'hello';
 if (params.has('bare')) document.body.classList.add('bare');
-const key = path(ORDER.includes(name) ? name : 'hello');
-const meta = META[ORDER.includes(name) ? name : 'hello'];
+const known = ORDER.includes(name) || HIDDEN.includes(name);
+const key = path(known ? name : 'hello');
+const meta = META[known ? name : 'hello'];
 document.title = `${meta.title} · Lucent`;
 document.getElementById('title')!.textContent = meta.title;
 document.getElementById('blurb')!.textContent = meta.blurb;

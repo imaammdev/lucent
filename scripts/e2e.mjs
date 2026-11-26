@@ -43,10 +43,25 @@ async function open(url) {
 { // environment tabs
   const { p, errors } = await open('/examples/view.html?d=environments');
   await p.click('.demo-tabs button:nth-child(3)');
-  await p.waitForTimeout(300);
+  await p.waitForTimeout(500);
   const env = await p.evaluate(() => __app.scene.environment.softboxes.length + ':' + __app.sun.intensity);
-  check('neon tab swaps environment and sun', env === '3:0.6', env);
+  check('neon tab swaps environment and sun', env === '3:0.9', env);
+  check('environment re-baked', await p.evaluate(() => __app.renderer.info.envBakes >= 2));
   check('no errors (environments)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // lighting lab: HDRI loads, a key light is extracted and casts cascaded shadows
+  const { p, errors } = await open('/examples/view.html?d=lighting');
+  const info = await p.evaluate(() => ({ lights: __app.renderer.info.lights, views: __app.renderer.info.shadowViews, angle: __app.sun.angle, hdri: !!__app.scene.environment.hdri }));
+  check('HDRI key light extracted with shadows', info.hdri && info.lights === 1 && info.views === 3 && info.angle > 1, JSON.stringify(info));
+  check('no errors (lighting)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
+{ // area lights: 4 lights, shadow views for rect x2 + spot + point cube (6)
+  const { p, errors } = await open('/examples/view.html?d=area-lights');
+  const info = await p.evaluate(() => __app.renderer.info);
+  check('area/spot/point lights with shadows', info.lights === 4 && info.shadowViews === 9, `${info.lights} lights, ${info.shadowViews} views`);
+  check('no errors (area-lights)', errors.length === 0, errors.join(' | '));
   await p.close();
 }
 { // orbit drag moves the camera

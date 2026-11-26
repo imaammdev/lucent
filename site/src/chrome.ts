@@ -12,7 +12,7 @@ nav.innerHTML = `
       <a href="/examples/" class="${page === 'examples' ? 'on' : ''}">Examples</a>
       <a href="/docs/" class="${page === 'docs' ? 'on' : ''}">Docs</a>
       <a href="/docs/#shaders" class="hide-sm">Shaders</a>
-      <span class="pill">v0.1 · WebGPU</span>
+      <span class="pill">v0.2 · WebGPU</span>
     </nav>
   </div>`;
 document.body.prepend(nav);

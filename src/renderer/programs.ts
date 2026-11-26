@@ -2,7 +2,7 @@ import type { Material } from '../material/material.js';
 import { StandardMaterial } from '../material/material.js';
 import { coerce, compileGraph, libCode, UniformRegistry } from '../shader/compile.js';
 import type { UniformNode } from '../shader/expr.js';
-import { ENVIRONMENT, FRAME_BINDINGS, LIGHTING, OBJECT_BINDINGS, SHADOW, STRUCTS } from './wgsl.js';
+import { ENVIRONMENT, FRAME_BINDINGS, LIGHTING, OBJECT_BINDINGS, SHADOW_PASS_BINDINGS, SHADOWS, STRUCTS } from './wgsl.js';
 
 export interface Program {
   code: string;
@@ -42,10 +42,10 @@ struct VIn {
 }
 struct VOut {
   @builtin(position) clip: vec4f,
-  @location(0) worldPos: vec3f,
-  @location(1) normal: vec3f,
+  @location(0) @interpolate(perspective, centroid) worldPos: vec3f,
+  @location(1) @interpolate(perspective, centroid) normal: vec3f,
   @location(2) uv: vec2f,
-  @location(3) localPos: vec3f,
+  @location(3) @interpolate(perspective, centroid) localPos: vec3f,
   @location(4) @interpolate(flat) iid: u32,
   @location(5) icolor: vec4f,
 }
@@ -134,7 +134,7 @@ fn lc_world(v: VIn) -> VOut {
 
 @vertex fn vs_shadow(v: VIn) -> @builtin(position) vec4f {
   let o = lc_world(v);
-  return frame.lightViewProj * vec4f(o.worldPos, 1.0);
+  return shadowCam * vec4f(o.worldPos, 1.0);
 }
 `;
 
@@ -160,11 +160,14 @@ fn lc_world(v: VIn) -> VOut {
   let nrmS = textureSample(normalTex, texSampler, in.uv).xyz;
   let orm = textureSample(ormTex, texSampler, in.uv);
   let emi = textureSample(emissiveTex, texSampler, in.uv).rgb;
+  let Nraw = normalize(in.normal);
+  let dndx = dpdx(Nraw);
+  let dndy = dpdy(Nraw);
 
   let V = normalize(frame.cameraPos.xyz - in.worldPos);
-  var N = normalize(in.normal);
-  N = select(-N, N, front);
+  var N = select(-Nraw, Nraw, front);
   ${flat ? 'N = normalize(cross(dp1, dp2)); N = select(N, -N, dot(N, V) < 0.0);' : ''}
+  let Ng = N;
   if (object.params.y > 0.0) {
     var mapN = nrmS * 2.0 - 1.0;
     mapN = vec3f(mapN.xy * object.params.y * vec2f(1.0, -1.0), mapN.z);
@@ -181,9 +184,11 @@ fn lc_world(v: VIn) -> VOut {
   s.ao = mix(1.0, orm.r, object.params.z);
   s.cc = object.pbr.z;
   s.ccRough = object.pbr.w;
+  s.specular = object.params.w;
   ${surfaceBlock}
+  s.rough = lc_specularAA(clamp(s.rough, 0.0, 1.0), dndx, dndy);
 
-  var col = lc_shade(s, in.worldPos, V, in.clip.xy, object.params.w, object.params.x);
+  var col = lc_shade(s, in.worldPos, V, Ng, in.clip.xy, object.mask.x, object.mask.y > 0u, object.params.x);
   if (object.emissive.w > 0.5) { col = lc_fog(col, in.worldPos); }
   return vec4f(col, saturate(s.alpha));
 }
@@ -205,17 +210,26 @@ struct Surf { albedo: vec3f, alpha: f32, rough: f32, metal: f32, emissive: vec3f
 }
 `;
 
+  const prepass = /* wgsl */ `
+@fragment fn fs_prepass(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  let N = select(-normalize(in.normal), normalize(in.normal), front);
+  return vec4f(normalize((frame.view * vec4f(N, 0.0)).xyz), 1.0);
+}
+`;
+
   const code = [
     STRUCTS,
     FRAME_BINDINGS,
+    SHADOW_PASS_BINDINGS,
     OBJECT_BINDINGS,
     ENVIRONMENT,
-    isStandard ? SHADOW : '',
+    isStandard ? SHADOWS : '',
     isStandard ? LIGHTING : '',
     libCode(libs),
     VARYINGS,
     vertex,
     fragment,
+    prepass,
   ].join('\n');
 
   return { code, uniforms: uniforms.nodes, version: material.version };

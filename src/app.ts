@@ -7,25 +7,36 @@ import { Renderer } from './renderer/renderer.js';
 import type { PostOptions } from './renderer/post.js';
 import { WebGPUUnsupportedError } from './renderer/device.js';
 import type { EnvironmentOptions, EnvironmentPreset } from './scene/environment.js';
+import { loadHDR, type HDRImage } from './loaders/hdr.js';
+import type { AOOptions } from './renderer/ao.js';
 import type { FrameInfo, Node } from './scene/node.js';
-import { DirectionalLight, PerspectiveCamera, type Mesh } from './scene/objects.js';
+import { DirectionalLight, PerspectiveCamera, kelvin, type Mesh } from './scene/objects.js';
 import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
 import { Scene, type FogOptions, type GroundOptions } from './scene/scene.js';
 
 export interface SunOptions {
   intensity?: number;
   color?: ColorInput;
+  /** Color temperature in Kelvin (overrides color). */
+  temperature?: number;
   /** Direction the light comes from. Defaults to the environment's key light. */
   direction?: Vec3;
-  /** Penumbra size in shadow-map texels. Default 3. */
-  softness?: number;
+  /** Apparent size in degrees (the real sun is 0.53). Bigger = softer shadows. Defaults to the environment's. */
+  angle?: number;
   mapSize?: number;
+  /** Number of shadow cascades, 1-4. Default 3. */
+  cascades?: number;
   castShadow?: boolean;
 }
 
+/** An environment: a preset name, an HDRI URL ('.hdr'), or full options. */
+export type EnvironmentInput = EnvironmentPreset | `${string}.hdr` | (Partial<Omit<EnvironmentOptions, 'hdri'>> & { hdri?: HDRImage | string | null });
+
 export interface AppOptions extends PostOptions {
-  /** A preset ('studio', 'sunset', 'neon', 'overcast', 'midnight') or your own. Default 'studio'. */
-  environment?: EnvironmentPreset | Partial<EnvironmentOptions>;
+  /** A preset ('studio', 'sunset', 'neon', 'overcast', 'midnight'), an HDRI URL, or your own. Default 'studio'. */
+  environment?: EnvironmentInput;
+  /** Ground-truth ambient occlusion. Default on. */
+  ao?: boolean | AOOptions;
   background?: 'environment' | 'transparent' | ColorInput;
   /** 0 = sharp environment, 1 = a smooth gradient. Default 0.55. */
   backgroundBlur?: number;
@@ -73,9 +84,9 @@ export class App {
   private cleanups: (() => void)[] = [];
   private sunAuto: boolean;
 
-  constructor(readonly renderer: Renderer, options: AppOptions = {}) {
+  constructor(readonly renderer: Renderer, options: AppOptions = {}, env?: EnvironmentPreset | Partial<EnvironmentOptions>) {
     const canvas = renderer.canvas;
-    this.scene = new Scene(options.environment ?? 'studio');
+    this.scene = new Scene(env ?? 'studio');
     if (options.background) this.scene.setBackground(options.background);
     if (options.backgroundBlur !== undefined) this.scene.backgroundBlur = options.backgroundBlur;
     if (options.ground !== undefined) this.scene.setGround(options.ground);
@@ -86,13 +97,13 @@ export class App {
     if (options.camera?.target) this.camera.target = [...options.camera.target];
 
     const sunOpt = options.sun ?? true;
-    this.sunAuto = sunOpt === true || (typeof sunOpt === 'object' && !sunOpt.direction && !sunOpt.color && sunOpt.intensity === undefined);
+    this.sunAuto = sunOpt === true || (typeof sunOpt === 'object' && !sunOpt.direction && !sunOpt.color && !sunOpt.temperature && sunOpt.intensity === undefined && sunOpt.angle === undefined);
     if (sunOpt) {
       const o = typeof sunOpt === 'object' ? sunOpt : {};
       const s = new DirectionalLight();
       s.name = 'sun';
-      if (o.softness !== undefined) s.shadow.softness = o.softness;
       if (o.mapSize !== undefined) s.shadow.mapSize = o.mapSize;
+      if (o.cascades !== undefined) s.shadow.cascades = o.cascades;
       if (o.castShadow !== undefined) s.castShadow = o.castShadow;
       this.sun = s;
       this.applySun(o);
@@ -140,8 +151,9 @@ export class App {
     const env = this.scene.environment;
     const dir = o.direction ? v3.normalize(o.direction) : env.sunDirection;
     s.position = v3.scale(dir, 10);
-    s.color = o.color ? Color.from(o.color) : env.sunColor;
+    s.color = o.temperature ? kelvin(o.temperature) : o.color ? Color.from(o.color) : env.sunColor;
     s.intensity = o.intensity ?? env.sunIntensity;
+    s.angle = o.angle ?? env.sunAngle;
   }
 
   get canvas() {
@@ -158,9 +170,9 @@ export class App {
     this.scene.remove(...nodes);
   }
 
-  /** Swap the environment; the automatic sun follows it. */
-  setEnvironment(env: EnvironmentPreset | Partial<EnvironmentOptions>) {
-    this.scene.setEnvironment(env);
+  /** Swap the environment (preset, HDRI URL or options); the automatic sun follows it. */
+  async setEnvironment(env: EnvironmentInput) {
+    this.scene.setEnvironment(await resolveEnvironment(env));
     if (this.sunAuto) this.applySun();
   }
 
@@ -265,8 +277,26 @@ function showFallback(canvas: HTMLCanvasElement, reason: string) {
  * soft shadows, a floor, bloom and filmic tone mapping. Pass a canvas,
  * a container element, or a selector.
  */
+const hdriCache = new Map<string, Promise<HDRImage>>();
+
+/** Turn an environment input (with HDRI URLs) into Environment options. */
+export async function resolveEnvironment(env: EnvironmentInput): Promise<EnvironmentPreset | Partial<EnvironmentOptions>> {
+  const load = (url: string) => {
+    let p = hdriCache.get(url);
+    if (!p) hdriCache.set(url, (p = loadHDR(url)));
+    return p;
+  };
+  if (typeof env === 'string') {
+    if (env.endsWith('.hdr')) return { hdri: await load(env) };
+    return env as EnvironmentPreset;
+  }
+  const { hdri, ...rest } = env;
+  return { ...rest, hdri: typeof hdri === 'string' ? await load(hdri) : (hdri ?? null) };
+}
+
 export async function createApp(target: string | HTMLElement, options: AppOptions = {}): Promise<App> {
   const canvas = resolveTarget(target);
+  const envPromise = resolveEnvironment(options.environment ?? 'studio');
   let renderer: Renderer;
   try {
     renderer = await Renderer.create({ canvas, ...options });
@@ -274,7 +304,7 @@ export async function createApp(target: string | HTMLElement, options: AppOption
     if (options.fallback ?? true) showFallback(canvas, e instanceof WebGPUUnsupportedError ? e.message.replace('[lucent] WebGPU is not available: ', 'Reason: ') : String(e));
     throw e;
   }
-  const app = new App(renderer, options);
+  const app = new App(renderer, options, await envPromise);
   app.start();
   return app;
 }

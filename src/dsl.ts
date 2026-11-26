@@ -1,12 +1,14 @@
-import type { Geometry } from './geometry/geometry.js';
-import { StandardMaterial, type Material } from './material/material.js';
+import { Geometry as GeometryClass, type Geometry } from './geometry/geometry.js';
+import { sphere } from './geometry/shapes.js';
+import { StandardMaterial, UnlitMaterial, type Material } from './material/material.js';
 import type { ColorInput } from './math/color.js';
 import { Color } from './math/color.js';
 import type { Quat } from './math/quat.js';
 import type { Vec3 } from './math/vec3.js';
 import { bind, type MaybeReactive } from './reactive.js';
 import { Group, Node, type FrameCallback } from './scene/node.js';
-import { DirectionalLight, InstancedMesh, Mesh, PointLight, type PointerHandler } from './scene/objects.js';
+import { InstancedMesh, Mesh, type PointerHandler } from './scene/objects.js';
+import { DirectionalLight, PointLight, RectAreaLight, SpotLight, kelvin, type Light } from './scene/lights.js';
 
 type R<T> = MaybeReactive<T>;
 
@@ -117,38 +119,145 @@ export function instanced(p: InstancedProps): InstancedMesh {
   return m;
 }
 
-export interface SunProps extends NodeProps<DirectionalLight> {
+interface LightProps<T extends Light> extends NodeProps<T> {
   color?: R<ColorInput>;
+  /** Black-body color temperature in Kelvin (overrides color). */
+  temperature?: R<number>;
   intensity?: R<number>;
-  target?: Vec3;
   castShadow?: boolean;
-  /** Penumbra size, in shadow-map texels. */
-  softness?: number;
+  /** Light-linking layers (bitmask). */
+  layers?: number;
+  /** Shadow map resolution. */
   mapSize?: number;
+  /** Scales the physical penumbra for shadows. */
+  shadowSoftness?: number;
 }
 
-/** A directional light with soft shadows. */
+function applyLight<T extends Light>(l: T, p: LightProps<T>): T {
+  l.own(p.color !== undefined ? bind(p.color, (c) => (l.color = Color.from(c))) : undefined);
+  l.own(p.temperature !== undefined ? bind(p.temperature, (k) => (l.color = kelvin(k))) : undefined);
+  l.own(p.intensity !== undefined ? bind(p.intensity, (v) => (l.intensity = v)) : undefined);
+  if (p.castShadow !== undefined) l.castShadow = p.castShadow;
+  if (p.layers !== undefined) l.layers = p.layers;
+  if (p.mapSize !== undefined) l.shadow.mapSize = p.mapSize;
+  if (p.shadowSoftness !== undefined) l.shadow.softness = p.shadowSoftness;
+  return applyNodeProps(l, p);
+}
+
+export interface SunProps extends LightProps<DirectionalLight> {
+  target?: Vec3;
+  /** Angular diameter in degrees: 0.53 is the real sun; bigger = softer. */
+  angle?: R<number>;
+  cascades?: number;
+}
+
+/** A directional light with soft, contact-hardening shadows. */
 export function sun(p: SunProps = {}): DirectionalLight {
   const l = new DirectionalLight();
-  l.own(p.color !== undefined ? bind(p.color, (c) => (l.color = Color.from(c))) : undefined);
-  l.own(p.intensity !== undefined ? bind(p.intensity, (v) => (l.intensity = v)) : undefined);
   if (p.target) l.target = p.target;
-  if (p.castShadow !== undefined) l.castShadow = p.castShadow;
-  if (p.softness !== undefined) l.shadow.softness = p.softness;
-  if (p.mapSize !== undefined) l.shadow.mapSize = p.mapSize;
-  return applyNodeProps(l, p);
+  if (p.cascades !== undefined) l.shadow.cascades = p.cascades;
+  l.own(p.angle !== undefined ? bind(p.angle, (v) => (l.angle = v)) : undefined);
+  return applyLight(l, p);
 }
 
-export interface PointLightProps extends NodeProps<PointLight> {
-  color?: R<ColorInput>;
-  intensity?: R<number>;
+export interface PointLightProps extends LightProps<PointLight> {
+  /** Where the light fades to zero. 0 = automatic. */
   range?: R<number>;
+  /** Bulb radius: bigger = softer highlights and shadows. */
+  radius?: R<number>;
+  /** Show a glowing sphere at the light. Default false. */
+  bulb?: boolean;
 }
 
+/** Glowing geometry that shows where a light is (casts no shadow, receives none). */
+function emitter(l: Light, geometry: Geometry, scale: () => Vec3, glow = 1) {
+  const mat = new UnlitMaterial({ color: '#ffffff' });
+  const m = new Mesh(geometry, mat);
+  m.castShadow = false;
+  m.receiveShadow = false;
+  m.onFrame = (self) => {
+    // A visible emitter shows the light's radiance, kept in a range bloom handles well.
+    const c = l.color.scale(Math.min(l.intensity * glow, 24));
+    mat.color = c;
+    self.scale = scale();
+    self.visible = l.intensity > 0;
+  };
+  return m;
+}
+
+let bulbGeo: Geometry | null = null;
+let panelGeo: Geometry | null = null;
+
+/** A light bulb with a physical radius. Cast shadows with castShadow: true. */
 export function pointLight(p: PointLightProps = {}): PointLight {
   const l = new PointLight();
-  l.own(p.color !== undefined ? bind(p.color, (c) => (l.color = Color.from(c))) : undefined);
-  l.own(p.intensity !== undefined ? bind(p.intensity, (v) => (l.intensity = v)) : undefined);
   l.own(p.range !== undefined ? bind(p.range, (v) => (l.range = v)) : undefined);
-  return applyNodeProps(l, p);
+  l.own(p.radius !== undefined ? bind(p.radius, (v) => (l.radius = v)) : undefined);
+  if (p.bulb) {
+    bulbGeo ??= sphere(1, 24, 12);
+    l.add(emitter(l, bulbGeo, () => [Math.max(l.radius, 0.01), Math.max(l.radius, 0.01), Math.max(l.radius, 0.01)], 0.6));
+  }
+  return applyLight(l, p);
+}
+
+export interface SpotLightProps extends LightProps<SpotLight> {
+  target?: R<Vec3>;
+  /** Cone half-angle in degrees. */
+  angle?: R<number>;
+  /** 0 = hard edge, 1 = soft from the center. */
+  penumbra?: R<number>;
+  range?: R<number>;
+  radius?: R<number>;
+}
+
+/** A cone of light with soft edges and shadows (on by default). */
+export function spotLight(p: SpotLightProps = {}): SpotLight {
+  const l = new SpotLight();
+  l.own(p.target !== undefined ? bind(p.target, (v) => (l.target = [...v] as Vec3)) : undefined);
+  l.own(p.angle !== undefined ? bind(p.angle, (v) => (l.angle = v)) : undefined);
+  l.own(p.penumbra !== undefined ? bind(p.penumbra, (v) => (l.penumbra = v)) : undefined);
+  l.own(p.range !== undefined ? bind(p.range, (v) => (l.range = v)) : undefined);
+  l.own(p.radius !== undefined ? bind(p.radius, (v) => (l.radius = v)) : undefined);
+  return applyLight(l, p);
+}
+
+export interface AreaLightProps extends LightProps<RectAreaLight> {
+  target?: R<Vec3>;
+  width?: R<number>;
+  height?: R<number>;
+  range?: R<number>;
+  /** Show the glowing panel itself. Default true. */
+  panel?: boolean;
+}
+
+/** A glowing rectangle (softbox, window, LED panel). Shadows optional. */
+export function areaLight(p: AreaLightProps = {}): RectAreaLight {
+  const l = new RectAreaLight();
+  l.own(p.target !== undefined ? bind(p.target, (v) => (l.target = [...v] as Vec3)) : undefined);
+  l.own(p.width !== undefined ? bind(p.width, (v) => (l.width = v)) : undefined);
+  l.own(p.height !== undefined ? bind(p.height, (v) => (l.height = v)) : undefined);
+  l.own(p.range !== undefined ? bind(p.range, (v) => (l.range = v)) : undefined);
+  if (p.panel ?? true) {
+    panelGeo ??= panelGeometry();
+    const panel = emitter(l, panelGeo, () => [l.width, l.height, 1]);
+    const frame = panel.onFrame!;
+    panel.onFrame = (self, info) => {
+      frame(self, info);
+      // Face the target in the light's local space.
+      const wp = l.worldPosition;
+      self.quaternion = null;
+      self.position = [0, 0, 0];
+      self.lookAt(l.target.map((t, k) => t - wp[k] + self.worldPosition[k]) as Vec3);
+    };
+    l.add(panel);
+  }
+  return applyLight(l, p);
+}
+
+/** A unit quad in XY, facing +Z. */
+function panelGeometry(): Geometry {
+  const pos = new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]);
+  const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const uv = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]);
+  return new GeometryClass(pos, nrm, uv, new Uint16Array([0, 1, 2, 0, 2, 3]));
 }

@@ -1,6 +1,6 @@
 import { m4, type Mat4 } from '../math/mat4.js';
 import { quat, type Quat } from '../math/quat.js';
-import type { Vec3 } from '../math/vec3.js';
+import { v3, type Vec3 } from '../math/vec3.js';
 
 export interface FrameInfo {
   /** Seconds since start. */
@@ -79,6 +79,17 @@ export class Node {
     if (parentMatrix) m4.multiply(this.worldMatrix, parentMatrix, this.localMatrix);
     else m4.copy(this.worldMatrix, this.localMatrix);
     for (const c of this.children) c.updateWorld(this.worldMatrix);
+  }
+
+  /** Rotate so the local +Z axis points at a world-space point. */
+  lookAt(target: Vec3, up: Vec3 = [0, 1, 0]): this {
+    const p = this.worldPosition;
+    const z = v3.normalize(v3.sub(target, p));
+    const u: Vec3 = Math.abs(v3.dot(z, up)) > 0.999 ? [0, 0, 1] : up;
+    const x = v3.normalize(v3.cross(u, z));
+    const y = v3.cross(z, x);
+    this.quaternion = quat.fromAxes(x, y, z);
+    return this;
   }
 
   get worldPosition(): Vec3 {

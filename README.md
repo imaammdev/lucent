@@ -8,7 +8,7 @@ Lucent is a WebGPU-first 3D library written in TypeScript. It has three ideas at
 - **Reactive props.** Every prop takes a value, a signal, or a getter, and updates when the signal changes.
 - **Beautiful defaults.** Studio environment, soft shadows, a seamless floor, MSAA, bloom and true-color tone mapping are on from the first frame.
 
-About 31 kB min+gzip, zero dependencies, ES modules only.
+About 47 kB min+gzip, zero dependencies, ES modules only.
 
 ```ts
 import { createApp, mesh, roundedBox, sphere, standard, looks } from 'lucent3d'
@@ -39,13 +39,16 @@ standard({
 })
 ```
 
-## What's in v0.1
+## What's in v0.2
 
 | Area | Included |
 | --- | --- |
 | Renderer | WebGPU, MSAA 4× into 16-bit HDR, one shared device per page |
-| Lighting | Analytic environments (`studio`, `sunset`, `neon`, `overcast`, `midnight`, or custom), directional sun with fitted soft shadows, up to 8 point lights |
-| Materials | PBR metallic-roughness + clearcoat, unlit, ready-made `looks`, base/normal/ORM/emissive maps |
+| Environment | HDRI (`.hdr`) or presets, plus light panels, rotation; GPU GGX prefilter + SH irradiance; automatic key-light extraction from HDRIs |
+| Lights | Sun (angular size), point (radius), spot (cone + penumbra + radius), rect area lights; Kelvin color; light linking; clustered on a compute shader (hundreds of lights) |
+| Shadows | PCSS (contact-hardening) for every light type; cascaded, texel-snapped sun shadows; cube shadows for point lights; area-light shadows |
+| AO | GTAO on a depth/normal prepass, applied to indirect light only, with specular occlusion |
+| Materials | PBR metallic-roughness + clearcoat with multiple-scattering compensation and specular AA, unlit, ready-made `looks`, base/normal/ORM/emissive maps |
 | Post | Physically based bloom, PBR Neutral / AgX / ACES tone mapping, vignette, grain |
 | Scene | Node graph, declarative factories, instancing, ray-cast pointer events, orbit controls |
 | Geometry | roundedBox, box, sphere, icosphere, plane, cylinder/cone, torus, torusKnot |
@@ -89,6 +92,7 @@ scripts/        headless GPU render checks and e2e tests
 ## Credits
 
 The BoomBox model in the glTF example is from the Khronos glTF Sample Assets, CC0.
+The HDRIs (Studio Small 09 by Sergej Majboroda, Venice Sunset by Greg Zaal) are from Poly Haven, CC0.
 
 ## License
 

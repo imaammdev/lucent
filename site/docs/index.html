@@ -14,7 +14,7 @@
 <body data-page="docs">
   <div class="wrap">
     <div class="page-head">
-      <span class="eyebrow">Documentation · v0.1</span>
+      <span class="eyebrow">Documentation · v0.2</span>
       <h1>Everything in <em class="grad-text">one page.</em></h1>
       <p>Lucent is small enough to read top to bottom. Start with Install and createApp, and dip into the rest when you need it.</p>
     </div>
@@ -30,6 +30,8 @@
         <a href="#shaders">Shader graphs</a>
         <a href="#signals">Signals</a>
         <a href="#lighting">Lighting</a>
+        <a href="#shadows">Shadows</a>
+        <a href="#ao">Ambient occlusion</a>
         <span class="group">More</span>
         <a href="#instancing">Instancing</a>
         <a href="#events">Pointer events</a>
@@ -56,16 +58,17 @@ import { noise, position } from 'lucent3d/shader'</pre>
 })</pre>
         <table>
           <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
-          <tr><td><code>environment</code></td><td><code>'studio'</code></td><td>Reflections, ambient light, key light direction and floor color.</td></tr>
+          <tr><td><code>environment</code></td><td><code>'studio'</code></td><td>A preset, an HDRI URL (<code>'.hdr'</code>), or options. Sets reflections, ambient light, the key light and the floor color.</td></tr>
           <tr><td><code>background</code></td><td><code>'environment'</code></td><td>The blurred environment, a color, or <code>'transparent'</code> (the floor becomes a shadow catcher).</td></tr>
           <tr><td><code>backgroundBlur</code></td><td><code>0.55</code></td><td>0 shows the environment sharp; 1 is a smooth gradient.</td></tr>
           <tr><td><code>ground</code></td><td><code>true</code></td><td>A floor that receives shadows and fades into the backdrop. Pass <code>{ y, color, radius, roughness }</code> or <code>false</code>.</td></tr>
-          <tr><td><code>sun</code></td><td><code>true</code></td><td>A directional key light with soft shadows, matched to the environment. Pass <code>{ intensity, color, direction, softness, mapSize, castShadow }</code>.</td></tr>
+          <tr><td><code>sun</code></td><td><code>true</code></td><td>A directional key light with contact-hardening shadows, matched to the environment (or extracted from the HDRI). Pass <code>{ intensity, color, temperature, direction, angle, cascades, mapSize, castShadow }</code>.</td></tr>
+          <tr><td><code>ao</code></td><td><code>true</code></td><td>Ground-truth ambient occlusion: <code>{ radius, intensity }</code> or <code>false</code>.</td></tr>
           <tr><td><code>fog</code></td><td>off</td><td><code>{ density, color? }</code> exponential fog toward the horizon color.</td></tr>
           <tr><td><code>toneMapping</code></td><td><code>'neutral'</code></td><td><code>'neutral'</code> (Khronos PBR Neutral), <code>'agx'</code>, <code>'aces'</code> or <code>'none'</code>.</td></tr>
           <tr><td><code>exposure</code></td><td><code>1</code></td><td>Brightness multiplier before tone mapping.</td></tr>
           <tr><td><code>bloom</code></td><td><code>true</code></td><td><code>{ strength, radius }</code> or <code>false</code>.</td></tr>
-          <tr><td><code>vignette</code>, <code>grain</code></td><td><code>0.18</code>, <code>0.35</code></td><td>Corner darkening and film grain (the grain also removes banding).</td></tr>
+          <tr><td><code>vignette</code>, <code>grain</code></td><td><code>0.18</code>, <code>0.12</code></td><td>Corner darkening and film grain (the grain also removes banding).</td></tr>
           <tr><td><code>pixelRatio</code></td><td><code>2</code></td><td>Upper limit on devicePixelRatio.</td></tr>
           <tr><td><code>samples</code></td><td><code>4</code></td><td>MSAA sample count: 4 or 1.</td></tr>
           <tr><td><code>pauseWhenHidden</code></td><td><code>true</code></td><td>Stop rendering while the canvas is scrolled out of view.</td></tr>
@@ -168,13 +171,49 @@ batch(() => { a.value = 1; b.value = 2 })   // effects run once</pre>
         <p>Props read signals when you pass the signal itself or a getter (<code>() =&gt; ...</code>). Getters can read several signals at once, including <code>app.time</code>.</p>
 
         <h2 id="lighting">Lighting</h2>
-        <p>Light comes from the environment, which is analytic: a sky gradient plus up to four rectangular softboxes, blurred by roughness. It needs no HDR files, so it loads instantly and stays sharp in reflections. Define your own:</p>
-<pre class="code" data-lang="ts">app.setEnvironment({
-  zenith: '#0a0a14', horizon: '#1a1030', nadir: '#07070c', ground: '#1c1a24',
-  softboxes: [{ direction: [-1, 0.6, 0.8], size: [0.08, 0.9], color: '#ff2e88', intensity: 14 }],
-  sunDirection: [0.3, 1.5, 0.6], sunColor: '#b9a8ff', sunIntensity: 0.6, intensity: 1,
+        <p>Light comes from two places that work together: the <b>environment</b> (image-based light, from an HDRI or a built-in studio) and <b>lights</b> you place in the scene. Both are physically based, so a scene lit with an HDRI and a few lamps looks consistent without tuning.</p>
+
+        <h3 id="environment">Environment</h3>
+<pre class="code" data-lang="ts">createApp('#app', { environment: '/hdri/studio.hdr' })   // any .hdr, e.g. from polyhaven.com
+app.setEnvironment('sunset')                               // or a preset
+app.setEnvironment({                                       // or compose your own
+  hdri: '/hdri/venice.hdr', rotation: 90, intensity: 1.2,
+  softboxes: [{ direction: [-1, 1, 1], size: [0.4, 0.3], color: 'white', intensity: 8 }],
 })</pre>
-        <p>Add <code>sun()</code> (directional, soft shadows) and <code>pointLight()</code> (up to 8) as nodes. The first directional light in the scene casts the shadows; its frustum is fitted to your shadow casters each frame.</p>
+        <p>The environment is baked on the GPU into a cubemap prefiltered with GGX importance sampling, plus L2 spherical harmonics for diffuse light. Light panels (<code>softboxes</code>) can be added on top of an HDRI, which is handy for placing a reflection exactly where a product needs it.</p>
+        <p class="note"><b>Automatic key light.</b> When you load an HDRI, Lucent finds its dominant light (the sun, or a studio's main softbox) and measures its direction, color, illuminance and angular size. It turns that into a shadow-casting light and removes it from the ambient light, so it isn't counted twice. HDRI scenes get correct shadows with no setup. Pass <code>sunDirection</code> to turn this off.</p>
+
+        <h3 id="lights">Lights</h3>
+        <table>
+          <tr><th>Light</th><th>Shape</th><th>Shadows</th></tr>
+          <tr><td><code>sun({ angle })</code></td><td>Disk of <code>angle</code> degrees (0.53 is the real sun)</td><td>Cascaded (1–4), on by default</td></tr>
+          <tr><td><code>pointLight({ radius })</code></td><td>Sphere</td><td>Cube shadows, <code>castShadow: true</code></td></tr>
+          <tr><td><code>spotLight({ angle, penumbra, radius })</code></td><td>Sphere, in a soft cone</td><td>On by default</td></tr>
+          <tr><td><code>areaLight({ width, height })</code></td><td>Rectangle (softbox, window, LED panel), shows a glowing panel</td><td><code>castShadow: true</code></td></tr>
+        </table>
+        <p>Every light takes <code>color</code> or <code>temperature</code> (Kelvin: 1900 candle, 2700 bulb, 5500 noon, 6500 overcast) and an <code>intensity</code>. Size matters: a bigger light gives broader, softer highlights and softer shadows, as it does in a photo studio. Area and sphere lights use representative-point shading with energy normalization; rectangles use the exact Lambert form factor for diffuse.</p>
+<pre class="code" data-lang="ts">app.add(
+  areaLight({ temperature: 3200, intensity: 14, width: 1.6, height: 0.9, position: [1, 3, 1.5], target: [0, 0, 0], castShadow: true }),
+  spotLight({ color: '#ff3d8b', intensity: 60, angle: 22, penumbra: 0.6, position: [2.6, 3.4, -1.6], target: [0, 0, 0] }),
+  pointLight({ temperature: 2400, intensity: 1.6, radius: 0.06, position: [0.9, 0.55, 1.2], castShadow: true, bulb: true }),
+)</pre>
+
+        <h3 id="shadows">Shadows</h3>
+        <p>All shadows use <b>PCSS</b> (percentage-closer soft shadows). Lucent searches for the blocker, works out the penumbra from the light's real size, then filters. Shadows are sharp where an object touches the ground and soften with distance, like real ones. The sun uses cascaded shadow maps that are texel-snapped (no shimmering when the camera moves) and blended across cascade borders, and never stretch further than your shadow casters. Tune per light with <code>light.shadow</code>: <code>mapSize</code>, <code>bias</code>, <code>normalBias</code>, <code>cascades</code>, <code>distance</code>, <code>softness</code>.</p>
+
+        <h3 id="ao">Ambient occlusion</h3>
+        <p>GTAO (ground-truth ambient occlusion) runs on a depth and normal prepass at half resolution, then is upsampled with a depth-aware filter. It darkens only indirect light: a light shining straight into a crevice still lights it. It also drives specular occlusion, so reflections don't leak into corners. Set <code>ao: { radius, intensity }</code> or <code>ao: false</code>.</p>
+
+        <h3 id="many-lights">Many lights</h3>
+        <p>Point, spot and area lights are sorted into a 16×9×24 grid of view-space clusters by a compute shader every frame, so each pixel only shades the lights that can reach it. Hundreds of lights run in real time. See the <a href="/examples/view.html?d=many-lights">512 lights</a> example.</p>
+
+        <h3 id="linking">Light linking</h3>
+<pre class="code" data-lang="ts">const rim = spotLight({ layers: 0b10, ... })   // this light is on layer 2
+hero.lightMask = 0b11                            // the hero gets layers 1 and 2
+background.lightMask = 0b01                      // the background ignores the rim light</pre>
+
+        <h3 id="materials-light">How surfaces respond</h3>
+        <p>GGX specular with height-correlated Smith visibility and a precomputed DFG table, plus <b>multiple-scattering energy compensation</b> (rough metals don't go dark), <b>specular anti-aliasing</b> (no sparkling on curved, shiny surfaces), horizon and specular occlusion, and a clearcoat layer. <code>specularIntensity</code> scales the reflectance of non-metals.</p>
 
         <h2 id="instancing">Instancing</h2>
 <pre class="code" data-lang="ts">instanced({

@@ -158,7 +158,7 @@ export class PostProcess {
   bloomStrength = 0.06;
   bloomRadius = 1;
   vignette = 0.18;
-  grain = 0.35;
+  grain = 0.12;
 
   private module: GPUShaderModule;
   private compositeModule: GPUShaderModule;

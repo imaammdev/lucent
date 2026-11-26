@@ -23,6 +23,8 @@ export type PointerHandler = (hit: PointerHit) => void;
 export class Mesh extends Node {
   castShadow = true;
   receiveShadow = true;
+  /** Light linking: lights affect this mesh when `light.layers & lightMask` is non-zero. */
+  lightMask = 0xffffffff;
   /** Draw order inside the same pass (higher = later). */
   renderOrder = 0;
   onClick: PointerHandler | null = null;
@@ -148,52 +150,4 @@ export class PerspectiveCamera extends Node {
   }
 }
 
-export interface ShadowOptions {
-  /** Shadow map resolution. Default 2048. */
-  mapSize?: number;
-  /** Penumbra size in shadow-map texels. Default 3. */
-  softness?: number;
-  bias?: number;
-  normalBias?: number;
-}
-
-/** Light from far away (the sun): parallel rays, can cast soft shadows. */
-export class DirectionalLight extends Node {
-  color = new Color(1, 1, 1);
-  intensity = 3;
-  /** The light shines from its position toward this point. */
-  target: Vec3 = [0, 0, 0];
-  castShadow = true;
-  shadow: Required<ShadowOptions> = { mapSize: 2048, softness: 3, bias: 0.0015, normalBias: 0.02 };
-
-  constructor(color: ColorInput = '#ffffff', intensity = 3) {
-    super();
-    this.color = Color.from(color);
-    this.intensity = intensity;
-    this.position = [3, 6, 4];
-  }
-
-  /** Unit vector from the target toward the light. */
-  get direction(): Vec3 {
-    const p = this.worldPosition;
-    const d: Vec3 = [p[0] - this.target[0], p[1] - this.target[1], p[2] - this.target[2]];
-    const l = Math.hypot(...d) || 1;
-    return [d[0] / l, d[1] / l, d[2] / l];
-  }
-}
-
-/** A light bulb: shines in all directions, fades with distance. */
-export class PointLight extends Node {
-  color = new Color(1, 1, 1);
-  /** Brightness (candela-like). */
-  intensity = 5;
-  /** Distance where the light reaches zero. */
-  range = 10;
-
-  constructor(color: ColorInput = '#ffffff', intensity = 5, range = 10) {
-    super();
-    this.color = Color.from(color);
-    this.intensity = intensity;
-    this.range = range;
-  }
-}
+export { DirectionalLight, PointLight, SpotLight, RectAreaLight, Light, kelvin } from './lights.js';
