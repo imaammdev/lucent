@@ -8,6 +8,7 @@ import { quat, type Quat } from '../math/quat.js';
 import { v3, type Vec3 } from '../math/vec3.js';
 import { Group } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
+import { surfaceCaster, sideRay } from '../geometry/hit.js';
 
 /** A material: a name from the blueprint's `materials`, a `looks` name ('chrome', 'gold'…), a hex colour, options, or a Material. */
 export type MaterialRef = string | StandardOptions | Material;
@@ -68,6 +69,11 @@ export interface PartSpec {
     align?: boolean;
   };
   castShadow?: boolean;
+  /**
+   * Extra meshes that sit exactly with this part's shape (same pivot, offset and rotation) and move with it,
+   * each with its own material: `surfaceLine` door seams and trims, decals, bolts, windows.
+   */
+  details?: { shape: Geometry; material?: MaterialRef; castShadow?: boolean }[];
 }
 
 export interface Blueprint {
@@ -166,31 +172,6 @@ const mirrorEuler = (e: Vec3): Vec3 => [e[0], -e[1], -e[2]];
 /** A rotation axis reflects like a pseudovector, so equal angles on both sides make mirror-image motion. */
 const mirrorAxis = (a: Vec3): Vec3 => [a[0], -a[1], -a[2]];
 
-/** Closest hit of a ray against a geometry placed by `matrix`; returns point and normal in that frame. */
-function rayHit(g: Geometry, matrix: ArrayLike<number>, origin: Vec3, dir: Vec3): { point: Vec3; normal: Vec3 } | null {
-  const p = g.positions, ix = g.indices;
-  let best = Infinity, bestN: Vec3 | null = null;
-  const P = (i: number) => m4.transformPoint(matrix, [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]);
-  const verts: Vec3[] = Array.from({ length: p.length / 3 }, (_, i) => P(i));
-  for (let t = 0; t < ix.length; t += 3) {
-    const a = verts[ix[t]], b = verts[ix[t + 1]], c = verts[ix[t + 2]];
-    const e1 = v3.sub(b, a), e2 = v3.sub(c, a), h = v3.cross(dir, e2), det = v3.dot(e1, h);
-    if (Math.abs(det) < 1e-12) continue;
-    const f = 1 / det, s = v3.sub(origin, a), u = f * v3.dot(s, h);
-    if (u < 0 || u > 1) continue;
-    const q = v3.cross(s, e1), w = f * v3.dot(dir, q);
-    if (w < 0 || u + w > 1) continue;
-    const d = f * v3.dot(e2, q);
-    if (d > 1e-6 && d < best) {
-      best = d;
-      let n = v3.normalize(v3.cross(e1, e2));
-      if (v3.dot(n, dir) > 0) n = v3.scale(n, -1);
-      bestN = n;
-    }
-  }
-  return bestN ? { point: v3.add(origin, v3.scale(dir, best)), normal: bestN } : null;
-}
-
 const close = (names: string[], wanted: string) => {
   const near = names.filter((n) => n.toLowerCase().includes(wanted.toLowerCase().slice(0, 3)));
   return (near.length ? near : names).slice(0, 8).join(', ');
@@ -220,17 +201,18 @@ export function model(bp: Blueprint): Model {
 
   // Materials, resolved once and shared.
   const matCache = new Map<string, Material>();
-  const resolveMat = (ref: MaterialRef | undefined, part: string): Material => {
+  const resolveMat = (ref: MaterialRef | undefined, part: string, named = true): Material => {
     if (ref === undefined) return resolveMat(bp.default ?? { color: '#d9d7d2', roughness: 0.45 }, part);
     if (ref instanceof Material) return ref;
     if (typeof ref === 'string') {
-      let m = matCache.get(ref);
+      let m = named ? matCache.get(ref) : undefined;
       if (m) return m;
-      if (bp.materials && ref in bp.materials) m = resolveMat(bp.materials[ref], part);
+      // A named material may itself be a looks name or colour (`chrome: 'chrome'`): resolve that one level down.
+      if (named && bp.materials && ref in bp.materials) m = resolveMat(bp.materials[ref], part, false);
       else if (ref in looks) m = (looks as Record<string, () => Material>)[ref]();
       else if (/^#|^rgb|^hsl/.test(ref)) m = new StandardMaterial({ color: ref, roughness: 0.45 });
       else throw new Error(`[lucent] part "${part}": unknown material "${ref}". Use one of your materials (${Object.keys(bp.materials ?? {}).join(', ') || 'none'}), a looks name (${Object.keys(looks).join(', ')}), a hex colour, or options.`);
-      matCache.set(ref, m);
+      if (named) matCache.set(ref, m);
       return m;
     }
     return new StandardMaterial(ref);
@@ -288,15 +270,10 @@ export function model(bp: Blueprint): Model {
       const parent = parentName !== undefined ? bp.parts[parentName] : undefined;
       if (!parent?.shape) throw new Error(`[lucent] part "${name}" attaches to its parent's surface, but ${parentName ? `"${parentName}" has no shape` : 'it has no parent part'}.`);
       const { side, at } = p.attach;
-      const far = 1e3;
-      const ray: Record<string, [Vec3, Vec3]> = {
-        front: [[at[0], at[1], far], [0, 0, -1]], back: [[at[0], at[1], -far], [0, 0, 1]],
-        left: [[far, at[1], at[0]], [-1, 0, 0]], right: [[-far, at[1], at[0]], [1, 0, 0]],
-        top: [[at[0], far, at[1]], [0, -1, 0]], bottom: [[at[0], -far, at[1]], [0, 1, 0]],
-      };
-      if (!ray[side]) throw new Error(`[lucent] part "${name}": attach.side must be front, back, left, right, top or bottom.`);
+      if (!['front', 'back', 'left', 'right', 'top', 'bottom'].includes(side)) throw new Error(`[lucent] part "${name}": attach.side must be front, back, left, right, top or bottom.`);
       // Work in the unmirrored frame, then mirror the result if this is the twin.
-      const hit = rayHit(parent.shape, shapeMatrix(parent, false), ray[side][0], ray[side][1]);
+      const [origin, dir] = sideRay(side, at);
+      const hit = surfaceCaster(parent.shape, shapeMatrix(parent, false))(origin, dir);
       if (!hit) throw new Error(`[lucent] part "${name}": nothing of "${parentName}" is at ${JSON.stringify(at)} seen from the ${side}. Check the coordinates against its size.`);
       pos = v3.add(hit.point, v3.scale(hit.normal, -(p.attach.inset ?? 0)));
       if (p.attach.align) {
@@ -335,6 +312,15 @@ export function model(bp: Blueprint): Model {
       jointNode.add(mesh);
       out.meshes[id] = mesh;
     }
+    (p.details ?? []).forEach((d, i) => {
+      if (!(d.shape instanceof Geometry)) throw new Error(`[lucent] part "${name}": details[${i}].shape must be a geometry.`);
+      const mesh = new Mesh(mirrored ? mirrorGeometry(d.shape) : d.shape, resolveMat(d.material, name));
+      mesh.name = `${id}Detail${i}`;
+      if (d.castShadow !== undefined) mesh.castShadow = d.castShadow;
+      mesh.matrix = shapeMatrix(p, mirrored);
+      jointNode.add(mesh);
+      out.meshes[mesh.name] = mesh;
+    });
     for (const c of children.get(name) ?? []) {
       if (!bp.parts[c].mirror) build(c, jointNode, name, mirrored);
       else {

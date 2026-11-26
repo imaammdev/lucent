@@ -152,3 +152,25 @@ describe('extrude holes', () => {
     expect(() => extrude(rect(1, 1), { holes: [circle(0.1, [3, 0])] })).toThrow(/not inside/);
   });
 });
+
+import { surfaceLine } from '../src/geometry/surface-line';
+import { roundedBox } from '../src/geometry/shapes';
+describe('surfaceLine', () => {
+  const body = roundedBox(2, 1, 4, 0.2);
+  it('follows the surface seen from a side, facing out', () => {
+    const g = surfaceLine(body, [[-1, 0], [0, 0.3], [1, 0]], { side: 'left', width: 0.02 });
+    const r = inspect(g);
+    expect(r.facing).toBeGreaterThan(0.99);
+    near(r.max[0], 1.003, 0.012); near(r.min[0], 0.99, 0.02); // on the +x face, lifted a little
+    expect(r.max[2] - r.min[2]).toBeGreaterThan(1.9);
+  });
+  it('wraps over curved edges (top stripe runs over the rounded front)', () => {
+    const r = inspect(surfaceLine(body, [[0, -2], [0, 2]], { side: 'top', width: 0.2, smooth: false }));
+    near(r.max[1], 0.503, 0.01); expect(r.facing).toBeGreaterThan(0.99);
+  });
+  it('breaks where it misses and throws if it never hits', () => {
+    const r = inspect(surfaceLine(body, [[0, 0], [5, 0]], { side: 'front', smooth: false }));
+    expect(r.max[0]).toBeLessThan(1.01);
+    expect(() => surfaceLine(body, [[5, 5], [6, 6]], { side: 'front' })).toThrow(/none of the points/);
+  });
+});

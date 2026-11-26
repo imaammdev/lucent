@@ -130,3 +130,25 @@ describe('model parts and conventions', () => {
     near(world(m, 'nose'), [1, 0, 0]);
   });
 });
+
+import { surfaceLine } from '../src/geometry/surface-line';
+describe('model details', () => {
+  it('details move with their part and are mirrored with it', () => {
+    const door = roundedBox(0.1, 1, 1.2, 0.03);
+    const m = model({ parts: {
+      doorLeft: { shape: door, position: [1, 0.8, 0], shapeOffset: [0, 0, 0.6], joint: { type: 'turn', min: 0, max: 70 }, mirror: 'x',
+        details: [{ shape: surfaceLine(door, [[-0.5, 0.3], [0.5, 0.3]], { side: 'left' }), material: 'chrome' }] },
+    } });
+    expect(Object.keys(m.meshes).sort()).toEqual(['doorLeft', 'doorLeftDetail0', 'doorRight', 'doorRightDetail0']);
+    m.updateWorld();
+    const d = m.meshes.doorRightDetail0.worldMatrix;
+    expect(d[12]).toBeCloseTo(-1); // follows the mirrored door
+  });
+});
+
+describe('model materials', () => {
+  it('a named material can be a looks name of the same name', () => {
+    const m = model({ materials: { chrome: 'chrome', red: '#ff0000' }, parts: { a: { shape: box(), material: 'chrome' }, b: { shape: box(), material: 'red' } } });
+    expect(m.meshes.a.material).toBeTruthy();
+  });
+});

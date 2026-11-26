@@ -3,7 +3,7 @@ export interface DemoMeta { title: string; blurb: string; tags: string[] }
 export type DemoModule = { default: (el: HTMLElement) => Promise<unknown> };
 
 export const HIDDEN: string[] = [];
-export const ORDER = ['hello', 'animation', 'shapes', 'excavator', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
+export const ORDER = ['hello', 'animation', 'shapes', 'excavator', 'coupe', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
 
 export const META: Record<string, DemoMeta> = {
   lighting: { title: "Lighting lab", blurb: "HDRIs with automatic sun extraction, contact-hardening soft shadows, color temperature and ambient occlusion. Drag the sliders.", tags: ["hdri", "pcss", "gtao", "kelvin"] },
@@ -12,6 +12,7 @@ export const META: Record<string, DemoMeta> = {
   animation: { title: "Animation", blurb: "Keyframes, eases, paths and camera rigs. Every motion is a function of time, so drag the timeline to any moment.", tags: ["keyframes", "paths", "camera", "seek"] },
   shapes: { title: "Modelling shapes", blurb: "Loft a body from profiles, spin a lathe outline, extrude a flat outline, sweep along a path, and blend solids into a smooth blob.", tags: ["loft", "lathe", "extrude", "sweep", "blob"] },
   excavator: { title: "Excavator", blurb: "A model built from a blueprint: named parts, a mirrored track, a surface-attached beacon, and hinge, turn and spin joints animated through a dig cycle.", tags: ["model", "joints", "blueprint"] },
+  coupe: { title: "Coupe", blurb: "A car built from a blueprint: lofted body with arches, see-through glass with seats inside, door seams, trims and a racing stripe drawn on the surface, and alloy wheels extruded with holes.", tags: ["model", "glass", "surfaceLine", "extrude holes"] },
   hello: { title: "Hello, light", blurb: "Three objects and zero lighting code. Studio light, soft shadows and the floor are on by default.", tags: ["basics"] },
   shaders: { title: "Shader graphs", blurb: "Noise displacement and a cosine palette, written as typed TypeScript expressions and compiled to WGSL.", tags: ["shaders", "node graphs", "wgsl"] },
   materials: { title: "Materials", blurb: "Roughness across, metalness down, then the ready-made looks: car paint, ceramic, gold, chrome.", tags: ["materials", "pbr"] },

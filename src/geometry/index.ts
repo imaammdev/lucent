@@ -6,3 +6,5 @@ export * from './lathe.js';
 export * from './extrude.js';
 export * from './sweep.js';
 export * from './blob.js';
+export { surfaceLine, type SurfaceLineOptions } from './surface-line.js';
+export { surfaceCaster, sideRay, type SurfaceHit, type ViewSide } from './hit.js';

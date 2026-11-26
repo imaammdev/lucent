@@ -563,7 +563,10 @@ export class Renderer {
       if (mat.transparent) {
         blend = mat.blending === 'additive'
           ? { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } }
-          : { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+          : mat.blending === 'glass'
+            // Glass: its reflection adds at full strength; what's behind shows through, dimmed by the opacity.
+            ? { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }
+            : { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
       }
       p = this.device.createRenderPipeline({
         label: `lucent ${mat.kind}`,
