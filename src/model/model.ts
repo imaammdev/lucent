@@ -435,9 +435,12 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
   const bi = new Uint16Array(n * 4), bw = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) {
     const scored = bones.map((_, j) => ({ j, d: dist[i * bones.length + j] / radius[j] })).sort((a, b) => a.d - b.d).slice(0, 4);
-    const w = scored.map((s) => Math.exp(-(s.d - scored[0].d) / soft));
+    // Influences under 2% are dropped (and the rest renormalised): most vertices then follow one or two bones.
+    const raw = scored.map((s) => Math.exp(-(s.d - scored[0].d) / soft));
+    const total = raw.reduce((a, b) => a + b, 0);
+    const w = raw.map((x) => (x / total < 0.02 ? 0 : x));
     const sum = w.reduce((a, b) => a + b, 0);
-    scored.forEach((s, k) => { bi[i * 4 + k] = s.j; bw[i * 4 + k] = w[k] / sum < 1e-3 ? 0 : w[k] / sum; });
+    scored.forEach((s, k) => { bi[i * 4 + k] = s.j; bw[i * 4 + k] = w[k] / sum; });
   }
 
   const geo = new Geometry(new Float32Array(src.positions), new Float32Array(src.normals), src.uvs, src.indices, src.colors);
@@ -461,6 +464,7 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
     }
     if (!moved) return;
     const RP = src.positions, RN = src.normals, OP = geo.positions, ON = geo.normals;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (let i = 0, p = 0, q = 0; i < n; i++, p += 3, q += 4) {
       const x = RP[p], y = RP[p + 1], z = RP[p + 2], nx = RN[p], ny = RN[p + 1], nz = RN[p + 2];
       let px = 0, py = 0, pz = 0, qx = 0, qy = 0, qz = 0;
@@ -478,8 +482,13 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
       const l = 1 / (Math.sqrt(qx * qx + qy * qy + qz * qz) || 1);
       OP[p] = px; OP[p + 1] = py; OP[p + 2] = pz;
       ON[p] = qx * l; ON[p + 1] = qy * l; ON[p + 2] = qz * l;
+      if (px < x0) x0 = px; if (px > x1) x1 = px;
+      if (py < y0) y0 = py; if (py > y1) y1 = py;
+      if (pz < z0) z0 = pz; if (pz > z1) z1 = pz;
     }
-    geo.changed();
+    // Bounds from the box measured in the loop (no second pass), then upload.
+    geo.boundingSphere = { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
+    geo.version++;
   };
   model.add(mesh);
   return mesh;
