@@ -1,6 +1,6 @@
 // Functional checks of the demos and site in headless Chrome (WebGPU).
 import { chromium } from 'playwright';
-const base = process.env.BASE || 'http://localhost:2224';
+const base = process.env.BASE || 'http://localhost:2222';
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan'] });
 let fails = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${detail}`); if (!ok) fails++; };

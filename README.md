@@ -66,6 +66,16 @@ node scripts/gpu-check.mjs hello shaders   # render examples headless, fail on G
 node scripts/e2e.mjs                        # functional checks against a running server
 ```
 
+## Hosting
+
+On this machine the site runs as the systemd user service `lucent-site` (port 2222, public at
+https://lucent.youget.ai through the Cloudflare tunnel). It rebuilds from source on every restart:
+
+```sh
+systemctl --user restart lucent-site     # deploy the current source
+journalctl --user -u lucent-site -f      # logs
+```
+
 ## Layout
 
 ```

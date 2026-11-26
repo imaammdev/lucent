@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 const args = process.argv.slice(2);
 const thumbs = args.includes('--thumbs');
 const baseIdx = args.indexOf('--base');
-const base = baseIdx >= 0 ? args[baseIdx + 1] : (process.env.BASE || 'http://localhost:2223');
+const base = baseIdx >= 0 ? args[baseIdx + 1] : (process.env.BASE || 'http://localhost:2222');
 const rest = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--base');
 const outDir = thumbs ? 'site/public/thumbs' : process.env.SHOT_DIR || 'shots';
 mkdirSync(outDir, { recursive: true });
