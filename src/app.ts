@@ -295,6 +295,8 @@ export class App {
 
   dispose() {
     this.stop();
+    const g = globalThis as { __lucentApps?: App[] };
+    g.__lucentApps = g.__lucentApps?.filter((a) => a !== this);
     for (const c of this.cleanups) c();
     this.controls?.dispose();
     this.scene.dispose();
@@ -356,6 +358,9 @@ export async function createApp(target: string | HTMLElement, options: AppOption
     throw e;
   }
   const app = new App(renderer, options, await envPromise);
+  // Tools such as `lucent check` find the page's apps here.
+  const g = globalThis as { __lucentApps?: App[] };
+  (g.__lucentApps ??= []).push(app);
   if (options.autoplay ?? true) app.start();
   else app.seek(0);
   return app;

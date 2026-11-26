@@ -3,12 +3,16 @@
   "version": "0.2.0",
   "description": "A WebGPU-first 3D library for the web: typed shaders, reactive scenes, and good-looking defaults.",
   "main": "./dist/index.js",
+  "bin": {
+    "lucent": "bin/lucent.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "build": "npm run build:lib && npm run build:site",
     "build:lib": "tsc -p tsconfig.build.json",
     "build:site": "vite build",
     "preview": "vite preview",
+    "check": "node bin/lucent.mjs check",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
     "test:gpu": "node scripts/gpu-check.mjs",
@@ -52,6 +56,7 @@
   },
   "files": [
     "dist",
+    "bin",
     "README.md",
     "LICENSE"
   ],

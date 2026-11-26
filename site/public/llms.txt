@@ -1,0 +1,176 @@
+# Lucent
+
+> Lucent is a WebGPU 3D library in TypeScript for building 3D scenes, games and animations (including frames for video). It looks good by default: studio lighting, soft shadows, a floor, ambient occlusion, bloom and tone mapping are on from the first frame. Every prop accepts a value, a signal or a getter, and all animation is a function of time, so scenes play live and can also be paused, seeked and rendered frame by frame.
+
+Packages: `lucent3d` (core), `lucent3d/kit` (ready-made models), `lucent3d/shader` (typed shader graphs). ES modules only. Needs WebGPU (recent Chrome, Edge, Safari).
+
+## Rules that avoid most mistakes
+
+- Units are metres and seconds. Angles: rotations in radians; light cone `angle` and sun `angle` in degrees; `fov` in degrees.
+- +y is up; the floor is at y = 0. Models face +z (a car drives toward +z). Facing +z, the right-hand side is -x.
+- Put objects ON the floor: a box of height h sits at `position: [x, h / 2, z]`; the kit car's origin is already on the ground.
+- Animate from time, not by adding up `dt`: `rotation: () => [0, app.time.value * 0.5, 0]`, or `keyframes`, `tween`, `follow`. That makes `seek(t)` and video rendering exact.
+- Use `rng(seed)`, never `Math.random`, so the scene is the same every run.
+- Camera rigs (`chaseCamera`, `orbitCamera`) switch off mouse orbit controls. If you drive the camera yourself with `animate(app.camera, …)`, pass `controls: false` to `createApp`.
+- Colors: CSS hex strings like `'#ff2e88'`, `hsl(h, s, l)` with all three in 0..1, or `Color`.
+- Don't add your own lights for a basic scene: the environment and automatic sun already light it. Add `pointLight`/`spotLight`/`areaLight` for effect.
+- After writing a scene, run `npx lucent check scene.ts --at 0,2,5` and look at the screenshots (see "Check your scene").
+
+## Minimal scene
+
+```ts
+import { createApp, mesh, roundedBox, sphere, standard, looks } from 'lucent3d'
+
+const app = await createApp('#app', { camera: { position: [3.2, 2.2, 4.4], target: [0, 0.5, 0] } })
+app.add(
+  mesh({
+    geometry: roundedBox(1, 1, 1, 0.12),
+    material: standard({ color: '#ff2e88', roughness: 0.32, clearcoat: 0.6 }),
+    position: [0, 0.5, 0],
+    rotation: () => [0, app.time.value * 0.4, 0],
+  }),
+  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: [-1.15, 0.38, 0.5] }),
+)
+```
+
+`#app` is any element with a size; the canvas fills it.
+
+## createApp(target, options) → Promise<App>
+
+Options (all optional):
+- `environment`: `'studio'` (default) | `'sunset'` | `'neon'` | `'overcast'` | `'midnight'` | an `.hdr` URL.
+- `camera`: `{ position, target, fov }`. Default position [3, 2.2, 4.5], fov 40.
+- `controls`: orbit controls with the mouse. Default true. `{ autoRotate: 12 }` spins slowly.
+- `sun`: true | false | `{ intensity, temperature, direction, angle, castShadow }`.
+- `ground`: true | false | `{ y, color, radius, roughness }`. `fog`: `{ density, color }` (0.01 = light haze).
+- `background`: `'environment'` | `'transparent'` | a color. `backgroundBlur`: 0..1.
+- `ao`: ambient occlusion, default on. `bloom`: `{ strength, radius }` or false. `toneMapping`: `'neutral'` | `'agx'` | `'aces'` | `'none'`. `exposure`, `vignette`, `grain`.
+- `autoplay`: default true. With false, frame 0 is drawn and time only moves via `seek`/`step`.
+
+App members:
+- `app.add(...nodes)` returns the first node. `app.remove(...nodes)`.
+- `app.time` (signal, seconds), `app.frame`.
+- `app.seek(t)`, `app.step(dt)`, `await app.renderAt(t)` (seek and wait for the GPU), `app.play()`, `app.pause()`, `app.playing`, `app.timeScale`.
+- `app.onFrame(({ time, dt, frame }) => …)` returns an unsubscribe function. Use for game logic.
+- `app.camera` (`position`, `target`, `fov`), `app.scene`, `app.sun`, `app.controls` (`enabled`), `app.renderer`.
+- `await app.setEnvironment('sunset')`, `app.pickAt(clientX, clientY)`, `app.dispose()`.
+
+## Objects
+
+- `mesh({ geometry, material, position, rotation, quaternion, scale, visible, castShadow, receiveShadow, onClick, onPointerEnter, onPointerLeave, onFrame, ref })`.
+- `group(props, ...children)`: nodes that move together. `node.add(child)`, `node.children`, `node.traverse(fn)`.
+- `instanced({ geometry, material, count, each: (i, { time }) => ({ position, rotation, scale, color }), animate })`: thousands of copies in one draw call.
+- Every prop can be a value, a signal or a getter: `position: () => [Math.sin(app.time.value), 0.5, 0]`.
+
+Geometry (sizes in metres): `box(w, h, d)`, `roundedBox(w, h, d, radius)`, `sphere(r)`, `icosphere(r, detail)`, `plane(w, d)`, `cylinder(rTop, rBottom, h)`, `torus(r, tube)`, `torusKnot(r, tube)`. Custom: `new GeometryBuilder()` with `vertex(p, n, u, v)`, `grid(...)`, `build()`. Paths also make geometry (below).
+
+Materials:
+- `standard({ color, roughness, metalness, emissive, emissiveIntensity, clearcoat, clearcoatRoughness, opacity, transparent, map, normalMap, flatShading })`. roughness 0 = mirror, 1 = matte.
+- `unlit({ color, opacity, transparent })`.
+- `looks.plastic(c)`, `looks.matte(c)`, `looks.metal(c)`, `looks.brushed(c)`, `looks.chrome()`, `looks.gold()`, `looks.carPaint(c)`, `looks.ceramic(c)`, `looks.glow(c, intensity)`.
+- Textures (set as `map`): `await loadTexture(url)`, `checkerTexture(colorA, colorB, cells)`, `canvasTexture(width, height, (ctx) => { /* draw with 2D canvas */ })`.
+
+Lights (all optional; positions in metres; intensity is physical-ish, try 5–50 for points, 50–200 for spots):
+- `pointLight({ position, color, temperature, intensity, range, radius, bulb, castShadow })`.
+- `spotLight({ position, target, angle (deg), penumbra (0..1), intensity, range, castShadow })`.
+- `areaLight({ position, target, width, height, intensity, panel })`: a glowing rectangle with soft shadows.
+- `sun({ position, target, intensity, angle })` for a second directional light. `temperature` is Kelvin (2700 warm … 6500 daylight).
+
+Models: `const { scene } = await loadGLTF('/model.glb'); fitToGround(scene, 2); app.add(scene)`.
+
+Signals: `signal(v)`, `computed(() => …)`, `effect(() => …)`, `batch(fn)`. `s.value` reads and writes. Props that read signals update automatically.
+
+## Animation (lucent3d)
+
+```ts
+import { keyframes, tween, animate, path, follow, chaseCamera, orbitCamera } from 'lucent3d'
+const t = app.time
+
+// keyframes(time, [[seconds, value, ease?], ...], { ease, loop: true | 'pingpong', delay })
+mesh({ geometry: box(), position: keyframes(t, [[0, [0, 0.5, 0]], [2, [3, 0.5, 0]], [3, [3, 2, 0], 'back.out']]) })
+// tween(time, from, to, { start, duration, ease, loop })
+mesh({ geometry: sphere(0.5), scale: tween(t, 0, 1, { start: 0.5, duration: 0.6, ease: 'back.out' }) })
+// animate(object, { field: getter }): drive a camera, a material, a light…
+animate(material, { color: keyframes(t, [[0, '#ff2e88'], [2, '#1b4fd6']], { loop: 'pingpong' }) })
+```
+
+- Values: numbers, arrays of numbers (same length every key), or color strings (they come out as `Color`).
+- Before the first key the first value holds; after the last key the last value holds unless `loop`.
+- Eases (GSAP names): `'linear'`, `power1`–`power4`, `sine`, `expo`, `circ`, `back`, `elastic`, `bounce`, each with `.in`, `.out` or `.inOut`. Default `'power2.inOut'`. The ease on a key shapes the move into that key.
+
+Paths: `const road = path([[0,0,0], [20,0,5], [35,0,-10], [10,0,-25]], { closed: true })`
+- `road.length` (m), `road.at(u)` and `road.frame(u)` (`{ position, forward, right, up, quaternion }`) for u in 0..1, evenly spaced by distance; `atDistance(m)`, `frameAtDistance(m)`, `tangent(u)`, `sample(n)`, `nearest(point)`, `curvatureAtDistance(m)` (rad/m, + = left).
+- `road.ribbon(width, { from, to, lift })` → flat geometry along the path (a road; `from`/`to` in metres from the centre line, right positive, for lane lines and kerbs). `road.tube(radius)` → a pipe.
+
+`follow(node, path, { time: app.time, speed | duration, start, offset, loop, ease, lateral, lift, orient, onUpdate })` moves a node along a path facing forward. `speed` is m/s; `duration` is seconds per trip. `onUpdate({ position, forward, distance, u, speed, curvature })`.
+
+Cameras:
+- `chaseCamera(app, node, { distance: 7, height: 2.5, side: 0, lookAhead: 3, lookHeight: 1 })`. `distance`, `height`, `side` can be keyframes to swing the camera during a shot.
+- `orbitCamera(app, { target: point | node, radius: 8, height: 3, speed: 15 (deg/s), angle })`.
+- Free camera moves: `createApp(el, { controls: false })`, then `animate(app.camera, { position: keyframes(t, …), target: keyframes(t, …), fov: tween(t, 40, 28) })`.
+- Cut between shots by switching on time: keep the stop function each rig returns and start another, or compute the camera yourself in `app.onFrame`.
+
+## Kit (lucent3d/kit)
+
+```ts
+import { car, Car } from 'lucent3d/kit'
+const c = app.add(car({ paint: '#1b4fd6', headlights: false, position: [0, 0, 0], rotation: [0, 0, 0] }))
+c.drive(road, { time: app.time, speed: 14, lateral: 1.5 })  // same options as follow; wheels roll and steer, body leans, brake lights when slowing
+c.paint.color = '#ffb400'; c.headlights = true; c.brake = true
+c.steer = 0.3; c.spin = metres / Car.WHEEL_RADIUS; c.bodyRoll = 0.03   // drive it yourself, e.g. from game physics
+```
+Sizes: `Car.LENGTH` 4.32, `Car.WIDTH` 1.96, `Car.HEIGHT` 1.41, `Car.WHEEL_RADIUS` 0.36, `Car.WHEELBASE` 2.68 (metres). A road for it should be at least 6 m wide.
+
+## Time and video frames
+
+```ts
+const app = await createApp('#app', { autoplay: false })   // frame 0, then waits
+app.seek(2.5)                // draw the moment t = 2.5 s (same pixels every time)
+app.step(1 / 30)             // advance one 30 fps frame; use for simulations
+for (let f = 0; f < 150; f++) { await app.renderAt(f / 30); /* capture the canvas */ }
+const r = rng(42); r(); r.range(-5, 5); r.int(1, 6); r.pick(['a', 'b']); r.chance(0.3)
+```
+
+## Games
+
+- Game loop: `app.onFrame(({ dt, time }) => { … })`. Read input with `addEventListener('keydown' / 'keyup')` into a `Set` of `e.code`.
+- Clicks on objects: `mesh({ …, onClick: (hit) => …, onPointerEnter, onPointerLeave })`; `app.pickAt(x, y)`.
+- Simple collisions: compare distances between positions, or use `path.nearest(p)` to keep a vehicle on a road.
+
+## Recipes
+
+Car on a road with a chase camera that swings to the side:
+```ts
+import { createApp, mesh, path, standard, keyframes, chaseCamera } from 'lucent3d'
+import { car } from 'lucent3d/kit'
+const app = await createApp('#app')
+const road = path([[0, 0, 0], [40, 0, 10], [60, 0, -25], [20, 0, -50], [-15, 0, -25]], { closed: true })
+app.add(mesh({ geometry: road.ribbon(8, { lift: 0.01 }), material: standard({ color: '#2a2b30', roughness: 0.85 }), castShadow: false }))
+const c = app.add(car({ paint: '#1b4fd6' }))
+c.drive(road, { time: app.time, speed: 16, lateral: 2 })
+chaseCamera(app, c, { distance: 8, height: 2.6, side: keyframes(app.time, [[0, 0], [4, 5]], { ease: 'sine.inOut' }) })
+```
+
+Product turntable at sunset:
+```ts
+const app = await createApp('#app', { environment: 'sunset', controls: false })
+const { scene } = await loadGLTF('/product.glb'); fitToGround(scene, 1.5); app.add(scene)
+orbitCamera(app, { target: [0, 0.6, 0], radius: 4, height: 1.4, speed: 20 })
+```
+
+Title objects popping in one after another:
+```ts
+['#ff2e88', '#ffb400', '#1b4fd6'].forEach((color, i) => app.add(mesh({
+  geometry: roundedBox(1, 1, 1, 0.15), material: standard({ color }), position: [(i - 1) * 1.6, 0.5, 0],
+  scale: tween(app.time, 0, 1, { start: 0.3 + i * 0.25, duration: 0.6, ease: 'back.out' }),
+})))
+```
+
+## Check your scene
+
+`npx lucent check scene.ts --at 0,2,5 [--out dir] [--size 1280x720] [--json]` renders the scene in headless Chrome at each time, saves `frame-<t>s.png` screenshots, and reports errors, scene bounds versus the camera, how much of the frame the objects cover, and frames that are black or blown out. It exits 1 on errors or when nothing is in view. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
+
+## More
+
+- Docs: https://lucent.youget.ai/docs/
+- Examples with source: https://lucent.youget.ai/examples/

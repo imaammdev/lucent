@@ -39,6 +39,14 @@ standard({
 })
 ```
 
+## For AI agents
+
+Point your agent at [`llms.txt`](https://lucent.youget.ai/llms.txt): the whole API on one page, with rules and recipes. Then let it check its own work:
+
+```sh
+npx lucent check scene.ts --at 0,2,5   # renders headless, saves screenshots, reports errors and empty or black frames
+```
+
 ## Time
 
 Scene time is an input: pause it, jump to any moment, or step it by a fixed amount. The same time always draws the same image, which is what video rendering and replays need.
