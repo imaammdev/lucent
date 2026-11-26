@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { model } from '../src/model/model';
+import { roundedBox, box, cylinder } from '../src/geometry/shapes';
+import { signal } from '../src/reactive';
+import { animate } from '../src/anim/keyframes';
+import { v3, type Vec3 } from '../src/math/vec3';
+
+const world = (m: ReturnType<typeof model>, part: string): Vec3 => {
+  m.updateWorld();
+  const w = m.parts[part].worldMatrix;
+  return [w[12], w[13], w[14]];
+};
+const worldOf = (m: ReturnType<typeof model>, part: string, local: Vec3): Vec3 => {
+  m.updateWorld();
+  const w = m.parts[part].worldMatrix;
+  return [0, 1, 2].map((i) => w[i] * local[0] + w[4 + i] * local[1] + w[8 + i] * local[2] + w[12 + i]) as Vec3;
+};
+const near = (a: Vec3, b: Vec3, eps = 1e-4) => expect(v3.distance(a, b)).toBeLessThan(eps);
+
+describe('model', () => {
+  it('places parts in their parents and exposes them by name', () => {
+    const m = model({ parts: {
+      base: { shape: box(2, 0.5, 2), position: [0, 0.25, 0] },
+      post: { parent: 'base', shape: box(0.2, 2, 0.2), position: [0, 0.25, 0], shapeOffset: [0, 1, 0] },
+    } });
+    near(world(m, 'post'), [0, 0.5, 0]);
+    expect(Object.keys(m.meshes).sort()).toEqual(['base', 'post']);
+  });
+  it('hinges move children about the pivot and clamp to limits', () => {
+    const m = model({ parts: {
+      arm: { shape: box(0.2, 0.2, 2), position: [0, 1, 0], shapeOffset: [0, 0, 1], joint: { type: 'hinge', axis: 'x', min: -90, max: 45 } },
+      hand: { parent: 'arm', shape: box(0.3, 0.3, 0.3), position: [0, 0, 2] },
+    } });
+    near(world(m, 'hand'), [0, 1, 2]);
+    m.joints.arm.value = -90; // rotate about +x by -90°: +z swings up to +y
+    near(world(m, 'hand'), [0, 3, 0]);
+    m.joints.arm.value = 200;
+    expect(m.joints.arm.value).toBe(45);
+  });
+  it('turn, spin and slide', () => {
+    const m = model({ parts: {
+      cab: { joint: { type: 'turn' } },
+      tip: { parent: 'cab', position: [0, 0, 1] },
+      wheel: { shape: cylinder(0.3, 0.3, 0.2), joint: { type: 'spin' } },
+      piston: { shape: box(0.1, 0.1, 0.5), joint: { type: 'slide', axis: 'z', min: 0, max: 0.4 } },
+    } });
+    m.joints.cab.value = 90;
+    near(world(m, 'tip'), [1, 0, 0]);
+    m.joints.wheel.value = 1000; expect(m.joints.wheel.value).toBe(1000); // no limits
+    m.joints.piston.value = 1; near(world(m, 'piston'), [0, 0, 0.4]);
+  });
+  it('mirrors twins (and their children) with symmetric motion for the same angle', () => {
+    const m = model({ parts: {
+      armLeft: { shape: box(0.2, 0.6, 0.2), position: [0.4, 1.4, 0], joint: { type: 'hinge', axis: [0, 0, 1] }, mirror: 'x' },
+      handLeft: { parent: 'armLeft', shape: box(0.1, 0.1, 0.1), position: [0, -0.6, 0] },
+    } });
+    expect(Object.keys(m.parts).sort()).toEqual(['armLeft', 'armRight', 'handLeft', 'handRight']);
+    m.pose({ armLeft: 60, armRight: 60 });
+    const l = world(m, 'handLeft'), r = world(m, 'handRight');
+    near(l, [-r[0], r[1], r[2]]); // mirror images
+    expect(Math.abs(l[0])).toBeGreaterThan(0.5);
+  });
+  it('mirrored geometry still faces outward (winding flipped with the reflection)', () => {
+    const m = model({ parts: { finLeft: { shape: box(1, 1, 1), position: [1, 0, 0], mirror: 'x' } } });
+    const g = m.meshes.finRight.geometry, p = g.positions, n = g.normals, ix = g.indices;
+    let ok = 0;
+    for (let t = 0; t < ix.length; t += 3) {
+      const [a, b, c] = [ix[t] * 3, ix[t + 1] * 3, ix[t + 2] * 3];
+      const e1 = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], e2 = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+      const f = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      if (f[0] * n[a] + f[1] * n[a + 1] + f[2] * n[a + 2] > 0) ok++;
+    }
+    expect(ok).toBe(ix.length / 3);
+  });
+  it('attaches parts to the parent surface', () => {
+    const m = model({ parts: {
+      body: { shape: roundedBox(2, 1, 4, 0.1), position: [0, 0.5, 0] },
+      lampLeft: { parent: 'body', shape: box(0.3, 0.1, 0.1), attach: { side: 'front', at: [0.6, 0.2] }, mirror: 'x' },
+      roofBox: { parent: 'body', shape: box(1, 0.3, 1), attach: { side: 'top', at: [0, 0] } },
+    } });
+    near(world(m, 'lampLeft'), [0.6, 0.7, 2], 1e-3);
+    near(world(m, 'lampRight'), [-0.6, 0.7, 2], 1e-3);
+    near(world(m, 'roofBox'), [0, 1, 0], 1e-3);
+  });
+  it('joints animate like any value', () => {
+    const t = signal(0);
+    const m = model({ parts: { door: { shape: box(1, 2, 0.1), joint: { type: 'turn', min: 0, max: 100 } } } });
+    animate(m.joints.door, { value: () => t.value * 50 });
+    t.value = 1; expect(m.joints.door.value).toBe(50);
+    near(worldOf(m, 'door', [1, 0, 0]), [Math.cos(Math.PI * 50 / 180), 0, -Math.sin(Math.PI * 50 / 180)]);
+  });
+  it('resolves materials by name, looks, hex or options', () => {
+    const m = model({ materials: { paint: { color: '#ff0000' } }, parts: {
+      a: { shape: box(), material: 'paint' }, b: { shape: box(), material: 'chrome' }, c: { shape: box(), material: '#00ff00' }, d: { shape: box(), material: 'paint' },
+    } });
+    expect(m.meshes.a.material).toBe(m.meshes.d.material);
+    expect(m.meshes.b.material).not.toBe(m.meshes.a.material);
+  });
+  it('explains mistakes', () => {
+    expect(() => model({ parts: { a: { parent: 'bodyy' }, body: {} } })).toThrow(/isn't a part.*body/);
+    expect(() => model({ parts: { a: { parent: 'b' }, b: { parent: 'a' } } })).toThrow(/loop/);
+    expect(() => model({ parts: { a: { shape: box(), material: 'shiny' } } })).toThrow(/unknown material "shiny"/);
+    expect(() => model({ parts: { a: { joint: { type: 'hinge', min: 10, max: -10 } } } })).toThrow(/above max/);
+    expect(() => model({ parts: { a: { joint: { type: 'rotate' as never } } } })).toThrow(/joint type/);
+    expect(() => model({ parts: { b: { shape: box() }, a: { parent: 'b', shape: box(), attach: { side: 'front', at: [5, 5] } } } })).toThrow(/nothing of "b"/);
+    const m = model({ parts: { a: { joint: { type: 'hinge' } } } });
+    expect(() => m.pose({ b: 1 })).toThrow(/Joints: a/);
+  });
+});

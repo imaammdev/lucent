@@ -27,6 +27,7 @@
         <a href="#time">Time</a>
         <a href="#animation">Animation</a>
         <a href="#modelling">Modelling</a>
+        <a href="#models">Models</a>
         <a href="#kit">Kit</a>
         <a href="#scene">Scene graph</a>
         <span class="group">Build</span>
@@ -196,6 +197,23 @@ chaseCamera(app, car, { distance: 7, height: 2.5, angle: tween(t, 0, 90, { durat
   round: 0.16, roundFront: 0.3, roundBack: 0.25,
 })
 const head = blob([{ sphere: [0, 1.5, 0], radius: 0.26 }, { ellipsoid: [0, 0.95, 0], radii: [0.3, 0.36, 0.22] }], { smooth: 0.09 })</pre>
+
+        <h2 id="models">Models and joints</h2>
+        <p><code>model(blueprint)</code> assembles an object from named parts. Each part has a <code>shape</code>, a <code>material</code>, a <code>parent</code> it moves with, a <code>position</code> for its pivot, and optionally a <code>joint</code>: <code>'hinge'</code> (degrees about an axis), <code>'turn'</code> (about y), <code>'spin'</code> (no limits) or <code>'slide'</code> (metres). <code>mirror: 'x'</code> builds a left/right twin with its children; the same joint value on both gives mirror-image motion. <code>attach</code> puts a part on its parent's surface, seen from a side.</p>
+<pre class="code" data-lang="ts">const arm = model({
+  materials: { paint: { color: '#f2b705' } },
+  default: 'paint',
+  parts: {
+    base:  { shape: lathe([[0.5, 0], [0.5, 0.2], [0.3, 0.3]]), joint: { type: 'turn' } },
+    upper: { parent: 'base', shape: roundedBox(0.2, 0.2, 1.2, 0.05), shapeOffset: [0, 0, 0.6], position: [0, 0.35, 0],
+             joint: { type: 'hinge', axis: 'x', min: -80, max: 10 } },
+    lower: { parent: 'upper', shape: roundedBox(0.15, 0.15, 1, 0.04), shapeOffset: [0, 0, 0.5], position: [0, 0, 1.2],
+             joint: { type: 'hinge', axis: 'x', min: 0, max: 140 } },
+  },
+})
+arm.pose({ base: 45, upper: -40, lower: 90 })
+animate(arm.joints.base, { value: keyframes(app.time, [[0, 0], [2, 90]], { loop: 'pingpong' }) })</pre>
+        <p>Built models expose <code>m.parts</code>, <code>m.meshes</code> and <code>m.joints</code> by name. See the <a href="/examples/view.html?d=excavator">excavator example</a>.</p>
 
         <h2 id="kit">Kit</h2>
         <p>Ready-made models, so a scene doesn't start with modelling. Import them from <code>lucent3d/kit</code>.</p>
