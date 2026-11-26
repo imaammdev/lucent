@@ -44,6 +44,10 @@
     "./shader": {
       "types": "./dist/shader/index.d.ts",
       "import": "./dist/shader/index.js"
+    },
+    "./kit": {
+      "types": "./dist/kit/index.d.ts",
+      "import": "./dist/kit/index.js"
     }
   },
   "files": [

@@ -13,7 +13,7 @@
     "declaration": true,
     "sourceMap": true,
     "outDir": "dist",
-    "paths": { "lucent3d": ["./src/index.ts"], "lucent3d/shader": ["./src/shader/index.ts"] }
+    "paths": { "lucent3d": ["./src/index.ts"], "lucent3d/shader": ["./src/shader/index.ts"], "lucent3d/kit": ["./src/kit/index.ts"] }
   },
   "include": ["src", "site", "test"]
 }

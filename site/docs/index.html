@@ -25,6 +25,7 @@
         <a href="#create-app">createApp</a>
         <a href="#time">Time</a>
         <a href="#animation">Animation</a>
+        <a href="#kit">Kit</a>
         <a href="#scene">Scene graph</a>
         <span class="group">Build</span>
         <a href="#geometry">Geometry</a>
@@ -168,6 +169,27 @@ chaseCamera(app, car, { distance: 7, height: 2.5, side: keyframes(t, [[0, 0], [4
           <tr><td><code>animate(app.camera, { position, target, fov })</code></td><td>Keyframe the camera yourself.</td></tr>
         </table>
         <p>Rigs turn off the orbit controls; set <code>app.controls.enabled = true</code> to hand the camera back to the mouse.</p>
+
+        <h2 id="kit">Kit</h2>
+        <p>Ready-made models, so a scene doesn't start with modelling. Import them from <code>lucent3d/kit</code>.</p>
+<pre class="code" data-lang="ts">import { createApp, path, chaseCamera } from 'lucent3d'
+import { car } from 'lucent3d/kit'
+
+const app = await createApp('#app')
+const road = path([[0, 0, 0], [30, 0, 10], [40, 0, -20], [5, 0, -30]], { closed: true })
+const c = app.add(car({ paint: '#1b4fd6' }))
+c.drive(road, { time: app.time, speed: 14 })   // wheels roll, front wheels steer, body leans
+chaseCamera(app, c)</pre>
+        <h3>car(options)</h3>
+        <p>A sports coupe, 4.3 m long, facing +z with its wheels on the ground at y = 0. Options: <code>paint</code>, <code>headlights</code>, <code>position</code>, <code>rotation</code>. Its geometry is shared, so many cars are cheap.</p>
+        <table>
+          <tr><th>Member</th><th>What it does</th></tr>
+          <tr><td><code>c.drive(path, followOptions)</code></td><td>Follow a path (same options as <code>follow</code>), rolling, steering and leaning by itself. Brake lights come on while it slows down.</td></tr>
+          <tr><td><code>c.paint</code></td><td>The paint material: <code>c.paint.color = '#ffb400'</code>.</td></tr>
+          <tr><td><code>c.headlights</code>, <code>c.brake</code></td><td>Lights on or off. Add your own <code>spotLight</code> for beams on the road.</td></tr>
+          <tr><td><code>c.steer</code>, <code>c.spin</code>, <code>c.bodyPitch</code>, <code>c.bodyRoll</code></td><td>Drive it yourself (e.g. from game physics): steering and lean in radians, <code>spin = metres / Car.WHEEL_RADIUS</code>.</td></tr>
+          <tr><td><code>Car.LENGTH</code>, <code>.WIDTH</code>, <code>.HEIGHT</code>, <code>.WHEEL_RADIUS</code>, <code>.WHEELBASE</code></td><td>Sizes in metres, for placing and spacing.</td></tr>
+        </table>
 
         <h2 id="scene">Scene graph</h2>
         <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>

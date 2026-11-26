@@ -1,9 +1,10 @@
 // Animation: keyframes, eases, paths and camera rigs. Every motion here is a function of
 // time, so the scrubber can jump to any moment and the frame is always the same.
 import {
-  createApp, mesh, group, roundedBox, cylinder, icosphere, standard, unlit,
+  createApp, mesh, group, roundedBox, icosphere, standard, unlit,
   path, follow, keyframes, animate, chaseCamera, orbitCamera, rng, hsl, type Vec3,
 } from 'lucent3d';
+import { car } from 'lucent3d/kit';
 import { tabs, timeline } from '../lib/ui';
 
 export default async function (el: HTMLElement) {
@@ -21,41 +22,21 @@ export default async function (el: HTMLElement) {
   const asphalt = standard({ color: '#24252b', roughness: 0.85 });
   const paint = standard({ color: '#f2f0ea', roughness: 0.5 });
   app.add(
-    mesh({ geometry: track.ribbon(4, { lift: 0.01 }), material: asphalt, castShadow: false }),
-    mesh({ geometry: track.ribbon(4, { from: 1.75, to: 1.9, lift: 0.02 }), material: paint, castShadow: false }),
-    mesh({ geometry: track.ribbon(4, { from: -1.9, to: -1.75, lift: 0.02 }), material: paint, castShadow: false }),
+    mesh({ geometry: track.ribbon(6, { lift: 0.01 }), material: asphalt, castShadow: false }),
+    mesh({ geometry: track.ribbon(6, { from: 2.7, to: 2.85, lift: 0.02 }), material: paint, castShadow: false }),
+    mesh({ geometry: track.ribbon(6, { from: -0.06, to: 0.06, lift: 0.02 }), material: paint, castShadow: false }),
+    mesh({ geometry: track.ribbon(6, { from: -2.85, to: -2.7, lift: 0.02 }), material: paint, castShadow: false }),
   );
 
-  // A little pod drives the track. Its wheels roll by distance travelled and steer by the path's curvature.
-  const body = standard({ color: '#ff2e88', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
-  const wheelGeo = cylinder(0.3, 0.3, 0.22, 24);
-  const tire = standard({ color: '#18181b', roughness: 0.9 });
-  const wheels = [[0.62, 0.75], [-0.62, 0.75], [0.62, -0.75], [-0.62, -0.75]].map(([x, z]) => {
-    const spin = group({}, mesh({ geometry: wheelGeo, material: tire, rotation: [0, 0, Math.PI / 2] }));
-    return { pivot: group({ position: [x, 0.3, z] }, spin), spin, front: z > 0 };
-  });
-  const pod = group({},
-    mesh({ geometry: roundedBox(1.3, 0.5, 2.4, 0.22), material: body, position: [0, 0.5, 0] }),
-    mesh({ geometry: roundedBox(1.0, 0.42, 1.1, 0.2), material: standard({ color: '#0b0d12', roughness: 0.05, clearcoat: 1 }), position: [0, 0.9, -0.15] }),
-    ...wheels.map((w) => w.pivot),
-  );
-  app.add(pod);
-  follow(pod, track, {
-    time: app.time,
-    speed: 9,
-    onUpdate: (s) => {
-      for (const w of wheels) {
-        w.spin.rotation = [s.distance / 0.3, 0, 0];
-        w.pivot.rotation = [0, w.front ? Math.atan(s.curvature * 1.5) : 0, 0];
-      }
-    },
-  });
+  // A car from the kit drives the track: its wheels roll, steer into curves and the body leans.
+  const pod = app.add(car({ paint: '#ff2e88' }));
+  pod.drive(track, { time: app.time, speed: 11, lateral: 1.2 });
 
   // Pillars pop up one after another along the outside of the track, then pulse in colour.
   for (let i = 0; i < 12; i++) {
     const f = track.frame(i / 12);
     // Step out from the road on whichever side faces away from the centre of the loop.
-    const out = f.position[0] * f.right[0] + f.position[2] * f.right[2] > 0 ? 4.5 : -4.5;
+    const out = f.position[0] * f.right[0] + f.position[2] * f.right[2] > 0 ? 5.5 : -5.5;
     const h = 1.2 + r.range(0, 2.2);
     const mat = standard({ color: '#ffffff', roughness: 0.35 });
     animate(mat, { color: keyframes(app.time, [[0, hsl(0.92, 0.8, 0.6)], [2.5, hsl(0.12, 0.9, 0.58)]], { loop: 'pingpong', delay: i * 0.2, ease: 'sine.inOut' }) });
@@ -83,7 +64,7 @@ export default async function (el: HTMLElement) {
 
   // Cameras: a chase cam that swings out to the side and back, or a slow orbit, or free.
   const cameras = {
-    chase: () => chaseCamera(app, pod, { distance: 7, height: 2.4, side: keyframes(app.time, [[0, 0], [5, 4.5], [10, 0]], { loop: true, ease: 'sine.inOut' }) }),
+    chase: () => chaseCamera(app, pod, { distance: 8, height: 2.6, side: keyframes(app.time, [[0, 0], [5, 4.5], [10, 0]], { loop: true, ease: 'sine.inOut' }) }),
     orbit: () => orbitCamera(app, { radius: 30, height: 14, speed: 8 }),
     free: () => {
       if (app.controls) app.controls.enabled = true;

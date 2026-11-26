@@ -18,6 +18,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: /^lucent3d\/shader$/, replacement: r('src/shader/index.ts') },
+      { find: /^lucent3d\/kit$/, replacement: r('src/kit/index.ts') },
       { find: /^lucent3d$/, replacement: r('src/index.ts') },
     ],
   },

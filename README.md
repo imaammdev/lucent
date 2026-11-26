@@ -63,6 +63,16 @@ chaseCamera(app, car, { distance: 7, height: 2.5 })
 mesh({ geometry: box(), scale: tween(app.time, 0, 1, { duration: 0.6, ease: 'back.out' }) })
 ```
 
+## Kit
+
+Ready-made models in `lucent3d/kit`, so scenes don't start with modelling.
+
+```ts
+import { car } from 'lucent3d/kit'
+const c = app.add(car({ paint: '#1b4fd6' }))
+c.drive(road, { time: app.time, speed: 14 })   // wheels roll and steer, body leans
+```
+
 ## What's in v0.2
 
 | Area | Included |
