@@ -3,7 +3,7 @@ export interface DemoMeta { title: string; blurb: string; tags: string[] }
 export type DemoModule = { default: (el: HTMLElement) => Promise<unknown> };
 
 export const HIDDEN: string[] = [];
-export const ORDER = ['hello', 'animation', 'shapes', 'excavator', 'coupe', 'character', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
+export const ORDER = ['hello', 'playground', 'animation', 'shapes', 'excavator', 'coupe', 'character', 'lighting', 'area-lights', 'many-lights', 'shaders', 'materials', 'instances', 'reactive', 'interaction', 'environments', 'model', 'drive'];
 
 export const META: Record<string, DemoMeta> = {
   lighting: { title: "Lighting lab", blurb: "HDRIs with automatic sun extraction, contact-hardening soft shadows, color temperature and ambient occlusion. Drag the sliders.", tags: ["hdri", "pcss", "gtao", "kelvin"] },
@@ -14,6 +14,7 @@ export const META: Record<string, DemoMeta> = {
   excavator: { title: "Excavator", blurb: "A model built from a blueprint: named parts, a mirrored track, a surface-attached beacon, and hinge, turn and spin joints animated through a dig cycle.", tags: ["model", "joints", "blueprint"] },
   coupe: { title: "Coupe", blurb: "A car built from a blueprint: lofted body with arches, see-through glass with seats inside, door seams, trims and a racing stripe drawn on the surface, and alloy wheels extruded with holes.", tags: ["model", "glass", "surfaceLine", "extrude holes"] },
   character: { title: "Character", blurb: "One smooth skin over an invisible skeleton: it bends at the shoulders, elbows, hips and knees as the character walks and waves. Weights are automatic.", tags: ["skinning", "model", "blob"] },
+  playground: { title: "Playground", blurb: "A tiny game: run and jump with WASD or a gamepad, push crates, kick balls, climb the ramp and collect the coins. Input, physics and a follow camera.", tags: ["game", "input", "physics"] },
   hello: { title: "Hello, light", blurb: "Three objects and zero lighting code. Studio light, soft shadows and the floor are on by default.", tags: ["basics"] },
   shaders: { title: "Shader graphs", blurb: "Noise displacement and a cosine palette, written as typed TypeScript expressions and compiled to WGSL.", tags: ["shaders", "node graphs", "wgsl"] },
   materials: { title: "Materials", blurb: "Roughness across, metalness down, then the ready-made looks: car paint, ceramic, gold, chrome.", tags: ["materials", "pbr"] },

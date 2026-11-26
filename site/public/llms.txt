@@ -351,7 +351,33 @@ keys.set('jump', true)                           // press from code: on-screen b
 ```
 - Binding names: keyboard `KeyboardEvent.code` (`'KeyW'`, `'Space'`, `'ArrowUp'`, `'ShiftLeft'`, `'Digit1'`); `'mouse:left' | 'mouse:right' | 'mouse:middle'`; gamepad `'pad:a' | 'pad:b' | 'pad:x' | 'pad:y' | 'pad:lb' | 'pad:rb' | 'pad:lt' | 'pad:rt' | 'pad:start' | 'pad:select' | 'pad:up' | 'pad:down' | 'pad:left' | 'pad:right'`, sticks `'pad:lstick-left'` … `'pad:rstick-down'`.
 - Game loop: `app.onFrame(({ dt, time }) => { … })`. Clicks on objects: `mesh({ …, onClick: (hit) => … })`, `app.pickAt(x, y)`.
-- Simple collisions: compare distances between positions, or use `path.nearest(p)` to keep a vehicle on a road.
+
+Physics: gravity, a floor, solid walls and ramps, things that roll, bounce, slide and stack, a walking character, sensors and raycasts.
+```ts
+import { physics, input } from 'lucent3d'
+const world = physics(app)                    // gravity 9.81 and a solid floor at y = 0; steps itself every frame
+const keys = input(app)
+
+world.add(wall)                               // no mass = static: walls, floors, platforms, ramps (any rotation); sized from its mesh
+world.add(crate, { mass: 3 })                 // a moving box: slides, stacks, gets pushed (stays upright)
+const ball = world.add(ballMesh, { shape: 'sphere', mass: 1, bounce: 0.6 })   // rolls (and spins) and bounces
+world.add(coin, { shape: 'sphere', radius: 0.45, sensor: true, onEnter: (other) => { if (other === hero.body) collect() } })
+const hero = world.character(playerNode, { radius: 0.3, height: 1.6 })      // node origin at its feet
+
+app.onFrame(() => {
+  const [x, y] = keys.stick()
+  hero.move([x, 0, -y], keys.held('run') ? 7 : 4.5)   // m/s; turns to face where it walks; blocked by walls; climbs ramps
+  if (keys.pressed('jump')) hero.jump(6)              // only when grounded (hero.grounded)
+})
+ball.applyImpulse([0, 4, 2]); ball.velocity             // kicks; read or set velocity
+world.raycast(origin, direction, maxDistance)           // { body, point, normal, distance } or null (body null = the floor)
+world.remove(body)                                      // e.g. after collecting; also app.remove(node)
+```
+- Shapes: `'box'` (default; `size` or from the mesh), `'sphere'` (`radius`), `'capsule'` (`radius`, `height`). Options: `mass`, `bounce` 0..1, `friction` 0..1, `velocity`, `sensor`, `onEnter`, `onExit`, `onCollide(other, impact)`.
+- Bodies own their node's position: add the node directly to the scene (not inside a moving group) and move it with velocity, impulses or `body.position = […]`.
+- Deterministic: fixed 1/120 s steps, so `app.step(1 / 60)` replays a game exactly (and renders it to video frames). Physics is not seekable: play forward.
+- Limits: moving boxes stay upright (no tumbling), there are no hinges or ropes between bodies, and characters don't step up ledges (use ramps or jump). Keep to a few hundred moving bodies.
+- Simple games without physics: compare distances between positions, or use `path.nearest(p)` to keep a vehicle on a road.
 
 ## Recipes
 

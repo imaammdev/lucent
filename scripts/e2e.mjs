@@ -113,5 +113,14 @@ async function open(url) {
   check('no errors (animation)', errors.length === 0, errors.join(' | '));
   await p.close();
 }
+{ // playground: keyboard input drives the physics character into a coin sensor; the score goes up
+  const { p, errors } = await open('/examples/view.html?d=playground');
+  const before = await p.evaluate(() => document.querySelector('.demo-score').textContent);
+  await p.keyboard.down('KeyW'); await p.waitForTimeout(1300); await p.keyboard.up('KeyW');
+  const after = await p.evaluate(() => document.querySelector('.demo-score').textContent);
+  check('running into a coin collects it', before === 'Coins 0 / 8' && after === 'Coins 1 / 8', `${before} → ${after}`);
+  check('no errors (playground)', errors.length === 0, errors.join(' | '));
+  await p.close();
+}
 await b.close();
 process.exit(fails ? 1 : 0);

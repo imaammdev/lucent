@@ -29,6 +29,7 @@
         <a href="#modelling">Modelling</a>
         <a href="#models">Models</a>
         <a href="#kit">Kit</a>
+        <a href="#games">Games</a>
         <a href="#scene">Scene graph</a>
         <span class="group">Build</span>
         <a href="#geometry">Geometry</a>
@@ -236,6 +237,9 @@ chaseCamera(app, c)</pre>
           <tr><td><code>c.steer</code>, <code>c.spin</code>, <code>c.bodyPitch</code>, <code>c.bodyRoll</code></td><td>Drive it yourself (e.g. from game physics): steering and lean in radians, <code>spin = metres / Car.WHEEL_RADIUS</code>.</td></tr>
           <tr><td><code>Car.LENGTH</code>, <code>.WIDTH</code>, <code>.HEIGHT</code>, <code>.WHEEL_RADIUS</code>, <code>.WHEELBASE</code></td><td>Sizes in metres, for placing and spacing.</td></tr>
         </table>
+
+        <h2 id="games">Games: input and physics</h2>
+        <p><code>input(app)</code> gives named actions over keyboard, mouse and gamepad: <code>held</code>, <code>pressed</code> (once per press, taps never lost), <code>released</code>, <code>axis</code>, a normalised <code>stick()</code>, the pointer, and <code>set()</code> to press from code. <code>physics(app)</code> adds gravity and a floor: <code>world.add(node)</code> makes a static wall or ramp sized from its mesh, <code>{ mass }</code> makes it move, <code>{ shape: 'sphere' }</code> rolls and bounces, <code>{ sensor: true, onEnter }</code> detects pickups, and <code>world.character(node)</code> is a walking player with <code>move</code> and <code>jump</code>. Fixed steps make games replay exactly with <code>app.step</code>. See the <a href="/examples/view.html?d=playground">Playground</a> and <a href="/llms.txt">llms.txt</a> for the full API.</p>
 
         <h2 id="scene">Scene graph</h2>
         <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>
