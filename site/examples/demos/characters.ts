@@ -1,7 +1,7 @@
 // Characters: three humanoids from the same rig helper in different proportions, each a smooth coloured skin
 // with a face, brought to life by motion(): idle breathing and blinking, a walk matched to its speed,
 // looking at things, and gestures.
-import { createApp, model, humanoid, motion, path, follow, lathe, roundedBox, orbitCamera, type Vec3 } from 'lucent3d';
+import { createApp, model, humanoid, motion, path, follow, lathe, orbitCamera, type Vec3 } from 'lucent3d';
 import { tabs } from '../lib/ui';
 
 export default async function (el: HTMLElement) {
@@ -22,15 +22,15 @@ export default async function (el: HTMLElement) {
   kid.rotation = [0, 0.5, 0];
 
   // Cartoon: the default proportions; walks a loop.
-  const toon = humanoid({ height: 1.25, style: 'cartoon', colors: { skin: '#c98b62', top: '#f2c14e', bottom: '#2d3142', shoes: '#e94f37' } });
-  const walker = make(toon);
+  const toon = humanoid({ height: 1.25, style: 'cartoon', colors: { skin: '#c98b62', top: '#f2c14e', bottom: '#2d3142', shoes: '#e94f37', hair: '#2a1b12' } });
+  const walker = make(toon, toon.hair('spiky', '#2a1b12'));
   const loop = path([[2.2, 0, -1.5], [0, 0, -2.6], [-2.2, 0, -1.5], [-1.2, 0, 0.2], [1.2, 0, 0.2]] as Vec3[], { closed: true });
   let walkSpeed = 0;
   follow(walker, loop, { time: app.time, speed: 1.1, onUpdate: (s) => (walkSpeed = s.speed) });
 
   // Realistic: adult proportions; waves now and then.
-  const adult = humanoid({ height: 1.75, style: 'realistic', build: 0.95, colors: { skin: '#8d5a3b', top: '#3d7bd6', bottom: '#d8d3c4', shoes: '#2b2b30' } });
-  const guide = make(adult, { hair: { parent: 'head', shape: roundedBox(adult.size.headRadius * 2.05, adult.size.headRadius * 0.7, adult.size.headRadius * 2.05, adult.size.headRadius * 0.34), material: { color: '#1c1714', roughness: 0.9 }, position: adult.local('head', [0, adult.at.head[1] + adult.size.headRadius * 0.62, adult.at.head[2] - 0.012]) } });
+  const adult = humanoid({ height: 1.75, style: 'realistic', build: 0.95, colors: { skin: '#8d5a3b', top: '#3d7bd6', bottom: '#d8d3c4', shoes: '#2b2b30' }, sleeves: 'long' });
+  const guide = make(adult, adult.hair('short', '#151110'));
   guide.position = [1.5, 0, 0.7];
   guide.rotation = [0, -0.45, 0];
 

@@ -197,3 +197,11 @@ describe('lathe orientation', () => {
     expect(r.facing).toBeGreaterThan(0.98);
   });
 });
+
+describe('blob cone', () => {
+  it('makes a flat-ended cone of the right size', () => {
+    const r = inspect(blob([{ cone: [[0, 0, 0], [0, 1, 0]], radius: [0.5, 0.1], round: 0.02 }], { detail: 0.015 }));
+    near(r.min[1], 0, 0.02); near(r.max[1], 1, 0.02); near(r.max[0], 0.5, 0.03);
+    expect(r.facing).toBeGreaterThan(0.97);
+  });
+});

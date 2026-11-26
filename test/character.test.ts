@@ -59,3 +59,15 @@ describe('motion', () => {
     expect(() => run(partial, 1)).not.toThrow();
   });
 });
+
+describe('humanoid looks', () => {
+  it('every hairstyle builds a hair part; bald adds none; faces have the new features', () => {
+    const rig = humanoid({ style: 'chibi' });
+    for (const st of ['short', 'spiky', 'bob', 'long', 'ponytail', 'curly'] as const) expect(rig.hair(st).hair).toBeTruthy();
+    expect(Object.keys(rig.hair('bald'))).toEqual([]);
+    const f = rig.face();
+    for (const k of ['eyeLeft', 'irisLeft', 'pupilLeft', 'glintLeft', 'glintRight', 'lidLeft', 'browLeft', 'nose', 'mouth', 'cheekLeft']) expect(f[k]).toBeTruthy();
+    const m = model({ parts: { ...rig.parts, ...f, ...rig.hair('ponytail') } });
+    expect(m.meshes.glintRight).toBeTruthy(); expect(m.meshes.browRight).toBeTruthy();
+  }, 30000);
+});

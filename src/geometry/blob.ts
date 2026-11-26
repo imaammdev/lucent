@@ -19,7 +19,8 @@ export type BlobShape =
   | (Common & { sphere: Vec3; radius: number })
   | (Common & { ellipsoid: Vec3; radii: Vec3; rotation?: Vec3 })
   | (Common & { capsule: [Vec3, Vec3]; radius: number | [number, number] })
-  | (Common & { box: Vec3; size: Vec3; round?: number; rotation?: Vec3 });
+  | (Common & { box: Vec3; size: Vec3; round?: number; rotation?: Vec3 })
+  | (Common & { cone: [Vec3, Vec3]; radius: [number, number]; round?: number });
 
 export interface BlobOptions {
   /** How softly shapes melt into each other, metres. 0 = hard joins. Default 0.05. */
@@ -50,7 +51,7 @@ function inverseRotation(rotation?: Vec3) {
   ];
 }
 
-function shapeSdf(s: BlobShape): { f: Sdf; min: Vec3; max: Vec3 } {
+function shapeSdf(s: BlobShape): { f: Sdf; min: Vec3; max: Vec3; colorF?: Sdf } {
   if ('sphere' in s) {
     const [cx, cy, cz] = s.sphere, r = s.radius;
     return { f: (x, y, z) => Math.hypot(x - cx, y - cy, z - cz) - r, min: [cx - r, cy - r, cz - r], max: [cx + r, cy + r, cz + r] };
@@ -76,6 +77,36 @@ function shapeSdf(s: BlobShape): { f: Sdf; min: Vec3; max: Vec3 } {
         const h = Math.max(0, Math.min(1, (pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2]) / bb));
         return Math.hypot(pa[0] - ba[0] * h, pa[1] - ba[1] * h, pa[2] - ba[2] * h) - (r1 + (r2 - r1) * h);
       },
+      // For colour, the rounded ends don't count: past an end, the neighbouring shape's colour wins.
+      // So a sleeve stops cleanly at the elbow instead of fading into the forearm.
+      colorF: (x, y, z) => {
+        const pa = [x - a[0], y - a[1], z - a[2]];
+        const raw = (pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2]) / bb, h = Math.max(0, Math.min(1, raw));
+        const d = Math.hypot(pa[0] - ba[0] * h, pa[1] - ba[1] * h, pa[2] - ba[2] * h) - (r1 + (r2 - r1) * h);
+        return d + (raw < 0 ? -raw : raw > 1 ? raw - 1 : 0) * Math.sqrt(bb) * 1.5;
+      },
+      min: [Math.min(a[0], b[0]) - R, Math.min(a[1], b[1]) - R, Math.min(a[2], b[2]) - R],
+      max: [Math.max(a[0], b[0]) + R, Math.max(a[1], b[1]) + R, Math.max(a[2], b[2]) + R],
+    };
+  }
+  if ('cone' in s) {
+    // A capped cone between two points (flat ends, slightly rounded): skirts, robes, lampshades, carrots, horns.
+    const [a, b] = s.cone, [ra, rb] = s.radius, rr = Math.max(0, s.round ?? Math.min(ra, rb, v3len(a, b)) * 0.15);
+    const ba: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...ba) || 1e-9, u: Vec3 = [ba[0] / L, ba[1] / L, ba[2] / L], R = Math.max(ra, rb);
+    const r1 = Math.max(1e-6, ra - rr), r2 = Math.max(1e-6, rb - rr), h = Math.max(1e-6, L / 2 - rr);
+    return {
+      f: (x, y, z) => {
+        // Into the cone's frame: q = (distance from axis, height from the middle).
+        const p: Vec3 = [x - (a[0] + b[0]) / 2, y - (a[1] + b[1]) / 2, z - (a[2] + b[2]) / 2];
+        const qy = p[0] * u[0] + p[1] * u[1] + p[2] * u[2], qx = Math.hypot(p[0] - u[0] * qy, p[1] - u[1] * qy, p[2] - u[2] * qy);
+        // Inigo Quilez's capped cone (r1 at -h, r2 at +h), then rounded by rr.
+        const k1x = r2, k1y = h, k2x = r2 - r1, k2y = 2 * h;
+        const cax = qx - Math.min(qx, qy < 0 ? r1 : r2), cay = Math.abs(qy) - h;
+        const t = Math.max(0, Math.min(1, ((k1x - qx) * k2x + (k1y - qy) * k2y) / (k2x * k2x + k2y * k2y)));
+        const cbx = qx - k1x + k2x * t, cby = qy - k1y + k2y * t;
+        const sgn = cbx < 0 && cay < 0 ? -1 : 1;
+        return sgn * Math.sqrt(Math.min(cax * cax + cay * cay, cbx * cbx + cby * cby)) - rr;
+      },
       min: [Math.min(a[0], b[0]) - R, Math.min(a[1], b[1]) - R, Math.min(a[2], b[2]) - R],
       max: [Math.max(a[0], b[0]) + R, Math.max(a[1], b[1]) + R, Math.max(a[2], b[2]) + R],
     };
@@ -93,8 +124,10 @@ function shapeSdf(s: BlobShape): { f: Sdf; min: Vec3; max: Vec3 } {
       min: [cx - R, cy - R, cz - R], max: [cx + R, cy + R, cz + R],
     };
   }
-  throw new Error(`[lucent] blob shape needs one of sphere, ellipsoid, capsule or box, got ${JSON.stringify(s)}.`);
+  throw new Error(`[lucent] blob shape needs one of sphere, ellipsoid, capsule, cone or box, got ${JSON.stringify(s)}.`);
 }
+
+const v3len = (a: Vec3, b: Vec3) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
 const smin = (a: number, b: number, k: number) => {
   if (k <= 0) return Math.min(a, b);
@@ -208,7 +241,7 @@ export function blob(shapes: readonly BlobShape[], options: BlobOptions = {}): G
   if (parts.some((p) => !p.sub && p.color !== undefined)) {
     const base = Color.from(options.color ?? '#ffffff');
     const edge = options.colorBlend ?? Math.max(cell * 0.4, k * 0.2);
-    const adds = parts.filter((p) => !p.sub).map((p) => ({ f: p.f, c: p.color !== undefined ? Color.from(p.color) : base, soft: Math.max(1e-4, edge) }));
+    const adds = parts.filter((p) => !p.sub).map((p) => ({ f: p.colorF ?? p.f, c: p.color !== undefined ? Color.from(p.color) : base, soft: Math.max(1e-4, edge) }));
     colors = new Float32Array((pos.length / 3) * 4);
     const d = new Float64Array(adds.length);
     for (let v = 0, o = 0; v < pos.length; v += 3, o += 4) {

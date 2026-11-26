@@ -234,14 +234,15 @@ const rig = humanoid({
   belly: 0,                                      // 0 … 1: a round belly (a chubby chef: build 1.3, belly 1)
   sleeves: 'short',                              // 'short' | 'long' (top colour to the wrists) | 'none'
   legwear: 'trousers',                           // 'trousers' | 'shorts' | 'skirt' (to the knee) | 'robe' (to the ankles, hides the legs)
-  colors: { skin: '#f0c29e', top: '#ff5a3c', bottom: '#2d3142', shoes: '#f4f1ea' },   // top = shirt/sleeves, bottom = trousers/skirt/robe
+  colors: { skin: '#f0c29e', top: '#ff5a3c', bottom: '#2d3142', shoes: '#f4f1ea', soles: '#3a3b42', hair: '#3b2a20' },   // top = shirt/sleeves, bottom = trousers/skirt/robe
 })
 const r = rig.size.headRadius
 const hero = model({
   name: 'hero',                                  // shown by lucent check --model (one views sheet per named model)
   parts: {
     ...rig.parts,                                // hips, spine, chest, neck, head, shoulder/upperArm/forearm/hand and thigh/shin/foot (Left/Right)
-    ...rig.face(),                               // eyes with pupils and blinking lids, a mouth: face({ eye, pupil, lid, mouth: '#5a2a24' | false, size })
+    ...rig.face({ iris: '#3b6ea5' }),            // glossy eyes (iris, pupil, catchlight) with blinking lids, eyebrows, nose, smile, rosy cheeks
+    ...rig.hair('short'),                        // 'short' | 'spiky' | 'bob' | 'long' | 'ponytail' | 'curly' | 'bald'; colour from colors.hair or hair(style, '#c4572e')
     cap: { parent: 'head', shape: lathe([[0, r * 0.15], [r * 1.06, r * 0.15], [r * 1.04, r * 0.45], [r * 0.75, r * 0.95], [0, r * 1.08]], { smooth: true }),
            material: { color: '#2f6fd6' }, position: rig.local('head', rig.at.head) },   // rig.local(part, modelPoint) → that part's coordinates
   },
@@ -256,6 +257,8 @@ moves.play('wave', 2)                            // 'wave' | 'cheer' (both arms)
 moves.play('point', { seconds: 3, arm: 'left' }) // wave and point use the right arm unless you say; keep props in the other hand
 moves.gesture = 'wave'; moves.gesture = null     // hold a gesture while something is true, then stop
 ```
+- Face options: `face({ iris, eye, pupil, lid, brows: colour | false, nose: colour | false, mouth: colour | false, smile: 0..1, blush: true | false | colour, size })`. Eyebrows default to the hair colour. Cheeks blush on chibi and cartoon styles.
+- Looks best: `outline: { width: height * 0.004 }`, a white skin material with `roughness: 0.55`, and the studio or overcast environment. Chibi and cartoon styles read as cute game characters; realistic is plainer.
 - With physics: `const player = world.character(hero, { radius: 0.3, height: 1.25 })` and feed its velocity and `grounded` to motion, as above. Along a path: `follow(hero, road, { speed: 1.2, onUpdate: (s) => (speed = s.speed) })` and `motion(hero, { speed: () => speed })`.
 - Landmarks for your own additions, all points in the model's frame: `rig.at.head` (centre), `headTop`, `face` (front of the face), `neck`, `chest`, `hips`, and `shoulder`, `elbow`, `wrist`, `hand`, `hip`, `knee`, `ankle`, `toe` with `Left`/`Right`; `rig.at.headRadius` is a number. Attach hats, hair, beards, backpacks as parts with `position: rig.local(part, point)` (any part name, Left or Right).
 - Hats: a `lathe` outline from the brim up (`[[brimRadius, 0], …, [0, height]]`), `parent: 'head'`, `position: rig.local('head', [0, rig.at.headTop[1] - r * 0.45, 0])` so it sits down over the head.
