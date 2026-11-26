@@ -16,8 +16,11 @@ export interface KeyframeOptions {
   ease?: Ease;
   /** Repeat forever: `true` restarts, `'pingpong'` plays back and forth. Default false (holds the last value). */
   loop?: boolean | 'pingpong';
-  /** Seconds to wait before the first key's time counts. Default 0. */
-  delay?: number;
+  /**
+   * Seconds to wait before the first key's time counts. Default 0. Can be a signal, to start an
+   * animation when something happens: set it to `app.time.value` on a click (start it at `Infinity`).
+   */
+  delay?: MaybeReactive<number>;
 }
 
 /** A getter you can pass to any reactive prop, plus `.at(t)` to sample it directly. */
@@ -61,7 +64,6 @@ export function keyframes<T extends Animatable>(time: MaybeReactive<number>, key
   });
   const eases = ks.map((k) => easeFn(k[2] ?? options.ease));
   const t0 = ks[0][0], t1 = ks[ks.length - 1][0], span = t1 - t0;
-  const delay = options.delay ?? 0;
 
   const mix = (a: unknown, b: unknown, e: number): unknown => {
     if (kind === 'number') return (a as number) + ((b as number) - (a as number)) * e;
@@ -74,7 +76,7 @@ export function keyframes<T extends Animatable>(time: MaybeReactive<number>, key
   const copy = (v: unknown): unknown => (kind === 'color' ? new Color((v as Color).r, (v as Color).g, (v as Color).b) : kind === 'array' ? [...(v as number[])] : v);
 
   const at = (time: number): Animated<T> => {
-    let t = time - delay;
+    let t = time - read(options.delay ?? 0);
     if (options.loop && span > 0 && t > t0) {
       const n = (t - t0) / span;
       const f = n - Math.floor(n);
@@ -95,8 +97,11 @@ export function keyframes<T extends Animatable>(time: MaybeReactive<number>, key
 }
 
 export interface TweenOptions {
-  /** When the move starts, in seconds. Default 0. */
-  start?: number;
+  /**
+   * When the move starts, in seconds. Default 0. Can be a signal, to start on an event:
+   * `const at = signal(Infinity)` … `onClick: () => (at.value = app.time.value)`.
+   */
+  start?: MaybeReactive<number>;
   /** How long it takes. Default 1. */
   duration?: number;
   ease?: Ease;
@@ -105,8 +110,8 @@ export interface TweenOptions {
 
 /** One move from `from` to `to`: `tween(app.time, 0, 1, { start: 1, duration: 0.6, ease: 'back.out' })`. */
 export function tween<T extends Animatable>(time: MaybeReactive<number>, from: T, to: T, options: TweenOptions = {}): Keyframes<Animated<T>> {
-  const start = options.start ?? 0, duration = options.duration ?? 1;
-  return keyframes(time, [[start, from], [start + duration, to]], { ease: options.ease, loop: options.loop });
+  const duration = options.duration ?? 1;
+  return keyframes(time, [[0, from], [duration, to]], { ease: options.ease, loop: options.loop, delay: options.start ?? 0 });
 }
 
 /**

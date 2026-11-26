@@ -104,7 +104,16 @@ try {
     await page.goto(url);
     const loaded = await page.waitForFunction(() => window.__lucentCheck.ready || window.__lucentCheck.error, null, { timeout: 60000 }).then(() => true, () => false);
     const err = await page.evaluate(() => window.__lucentCheck.error);
-    if (err) report.errors.push(err);
+    if (err) {
+      // A module that doesn't compile only shows up as a fetch failure; get the compiler's message instead.
+      let compile = null;
+      try { await server.transformRequest('/@fs' + scene); } catch (e) { compile = e; }
+      if (compile) {
+        const loc = compile.loc ? ` (line ${compile.loc.line}, column ${compile.loc.column})` : '';
+        report.errors = report.errors.filter((m) => !/status of 500|Failed to fetch dynamically/.test(m));
+        report.errors.push(`The scene does not compile${loc}: ${String(compile.message).replace(/\x1b\[[0-9;]*m/g, '').split('\n').slice(0, 10).join('\n')}`);
+      } else report.errors.push(err);
+    }
     else if (!loaded) report.errors.push('The scene did not finish loading within 60 s.');
     const apps = await page.evaluate(() => (window.__lucentApps || []).length);
     if (!err && loaded && !apps) report.errors.push("No Lucent app found. Call createApp('#app') in the scene (or return it from the default export).");
@@ -119,19 +128,32 @@ try {
         app.scene.traverse((n) => {
           if (n.geometry) {
             meshes++;
-            const s = n.geometry.boundingSphere, w = n.worldMatrix;
-            const c = [0, 1, 2].map((i) => w[i] * s.center[0] + w[4 + i] * s.center[1] + w[8 + i] * s.center[2] + w[12 + i]);
-            const k = Math.hypot(w[0], w[1], w[2]) * s.radius;
-            for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], c[i] - k); max[i] = Math.max(max[i], c[i] + k); }
+            // The mesh's box from its vertices, with all 8 corners moved into world space.
+            const p = n.geometry.positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+            for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+            const w = n.worldMatrix;
+            for (let c = 0; c < 8; c++) {
+              const q = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]];
+              for (let k = 0; k < 3; k++) {
+                const v = w[k] * q[0] + w[4 + k] * q[1] + w[8 + k] * q[2] + w[12 + k];
+                min[k] = Math.min(min[k], v); max[k] = Math.max(max[k], v);
+              }
+            }
           } else if (n.intensity !== undefined) lights++;
         });
         const r = (v) => v.map((x) => +x.toFixed(2));
         return { meshes, lights: lights, bounds: meshes ? { min: r(min), max: r(max) } : null, camera: { position: r(app.camera.position), target: r(app.camera.target), fov: app.camera.fov }, environment: app.scene.environment.name ?? null };
       });
       if (!report.scene_info.meshes) report.warnings.push('The scene has no meshes.');
+      const finite = (v) => v.every((x) => typeof x === 'number' && Number.isFinite(x));
       mkdirSync(o.out, { recursive: true });
       for (const t of o.at) {
-        await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);
+        try {
+          await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);
+        } catch (e) {
+          report.errors.push(`Rendering t=${t}s threw: ${String(e.message || e).replace(/^page\.evaluate: /, '')}`);
+          continue;
+        }
         await page.waitForTimeout(50);
         const file = join(o.out, `frame-${t}s.png`);
         const png = await page.screenshot({ path: file });
@@ -166,8 +188,14 @@ try {
           });
           return { drawCalls: i.drawCalls, triangles: i.triangles, lights: i.lights, meshesInView: visible, coverage: Math.min(1, coverage) };
         });
-        const frame = { time: t, file, ...info, coverage: +info.coverage.toFixed(3), brightness: +stats.brightness.toFixed(3) };
+        const cam = await page.evaluate(() => { const c = window.__lucentApps[0].camera; return { position: [...c.position], target: [...c.target], fov: c.fov }; });
+        const frame = { time: t, file, ...info, camera: cam, coverage: +info.coverage.toFixed(3), brightness: +stats.brightness.toFixed(3) };
         report.frames.push(frame);
+        if (!finite(cam.position) || !finite(cam.target) || !finite([cam.fov])) {
+          report.errors.push(`At ${t}s the camera has invalid numbers: position ${JSON.stringify(cam.position)}, target ${JSON.stringify(cam.target)}, fov ${cam.fov}. Something animating the camera returns NaN or undefined.`);
+          continue;
+        }
+        if (!Number.isFinite(info.coverage)) { report.errors.push(`At ${t}s some object has an invalid position, rotation or scale (NaN).`); continue; }
         if (report.scene_info.meshes && !info.meshesInView) report.errors.push(`Nothing is in view at ${t}s: the camera at ${JSON.stringify(report.scene_info.camera.position)} looking at ${JSON.stringify(report.scene_info.camera.target)} sees none of the meshes (they span ${JSON.stringify(report.scene_info.bounds)}).`);
         else if (info.meshesInView && info.coverage < 0.004) report.warnings.push(`At ${t}s the objects in view are tiny (about ${(info.coverage * 100).toFixed(2)}% of the frame). Move the camera closer or make them bigger.`);
         else if (stats.brightness < 0.03) report.warnings.push(`Frame at ${t}s is almost black. Check lights, the environment, or that objects are in view.`);

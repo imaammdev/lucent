@@ -39,21 +39,33 @@ export function orbitCamera(app: App, options: OrbitCameraOptions = {}): () => v
 }
 
 export interface ChaseCameraOptions {
-  /** Metres behind the node. Default 7. */
+  /** Metres from the node. Default 7. */
   distance?: MaybeReactive<number>;
   /** Metres above the node. Default 2.5. */
   height?: MaybeReactive<number>;
-  /** Metres to the side, right positive (for a three-quarter view). Default 0. */
+  /**
+   * Where around the node the camera sits, in degrees: 0 behind, 90 on its right side, -90 on its left,
+   * 180 in front. Animate it to swing round during a shot: `angle: tween(app.time, 0, 90, { duration: 8 })`.
+   * Default 0.
+   */
+  angle?: MaybeReactive<number>;
+  /** Extra sideways shift in metres, right positive. Default 0. */
   side?: MaybeReactive<number>;
-  /** Look this far ahead of the node. Default 3. */
-  lookAhead?: number;
+  /** Look this many metres ahead of the node (along its direction of travel). Default 3. */
+  lookAhead?: MaybeReactive<number>;
   /** Look at this height above the node. Default 1. */
-  lookHeight?: number;
+  lookHeight?: MaybeReactive<number>;
 }
 
+const num = (v: MaybeReactive<number> | undefined, fallback: number, name: string) => {
+  const x = v === undefined ? fallback : read(v);
+  if (typeof x !== 'number' || !Number.isFinite(x)) throw new Error(`[lucent] chaseCamera option "${name}" must be a number (or a getter/keyframes giving one), got ${String(x)}.`);
+  return x;
+};
+
 /**
- * Keep the camera behind a moving node (its +z is forward), looking ahead of it. Turns off orbit controls.
- * Animate `distance`, `height` and `side` (e.g. with `keyframes`) to swing the camera around during a shot.
+ * Keep the camera near a moving node (its +z is forward), looking ahead of it. Turns off orbit controls.
+ * Every option can be animated, e.g. `angle` to swing from behind to the side.
  */
 export function chaseCamera(app: App, node: Node, options: ChaseCameraOptions = {}): () => void {
   takeCamera(app);
@@ -65,9 +77,11 @@ export function chaseCamera(app: App, node: Node, options: ChaseCameraOptions = 
     if (v3.length(fwd) < 1e-6) fwd = [0, 0, 1];
     fwd = v3.normalize(fwd);
     const right: Vec3 = [-fwd[2], 0, fwd[0]];
-    const back = read(options.distance ?? 7), up = read(options.height ?? 2.5), side = read(options.side ?? 0);
-    app.camera.position = v3.add(v3.add(v3.add(pos, v3.scale(fwd, -back)), [0, up, 0]), v3.scale(right, side));
-    app.camera.target = v3.add(v3.add(pos, v3.scale(fwd, options.lookAhead ?? 3)), [0, options.lookHeight ?? 1, 0]);
+    const dist = num(options.distance, 7, 'distance'), up = num(options.height, 2.5, 'height');
+    const a = (num(options.angle, 0, 'angle') * Math.PI) / 180, side = num(options.side, 0, 'side');
+    // Angle 0 is straight behind; positive angles move round to the right.
+    const offset = v3.add(v3.scale(fwd, -Math.cos(a) * dist), v3.scale(right, Math.sin(a) * dist + side));
+    app.camera.position = v3.add(v3.add(pos, offset), [0, up, 0]);
+    app.camera.target = v3.add(v3.add(pos, v3.scale(fwd, num(options.lookAhead, 3, 'lookAhead'))), [0, num(options.lookHeight, 1, 'lookHeight'), 0]);
   });
 }
-

@@ -146,12 +146,12 @@ app.add(mesh({ geometry: road.ribbon(6), material: asphalt }))   // a 6 m road a
 follow(car, road, { time: t, speed: 12 })                         // laps at 12 m/s, facing forward
 
 // Cameras
-chaseCamera(app, car, { distance: 7, height: 2.5, side: keyframes(t, [[0, 0], [4, 4]]) })</pre>
+chaseCamera(app, car, { distance: 7, height: 2.5, angle: tween(t, 0, 90, { duration: 8 }) })</pre>
         <h3>Keyframes</h3>
         <table>
           <tr><th>Function</th><th>What it does</th></tr>
           <tr><td><code>keyframes(time, keys, { ease, loop, delay })</code></td><td>Interpolate through <code>[time, value, ease?]</code> keys. Holds the first value before and the last after. <code>loop: true</code> or <code>'pingpong'</code>. Colors come out as <code>Color</code>.</td></tr>
-          <tr><td><code>tween(time, from, to, { start, duration, ease })</code></td><td>One move between two values.</td></tr>
+          <tr><td><code>tween(time, from, to, { start, duration, ease })</code></td><td>One move between two values. <code>start</code> can be a signal, to start on an event: set it to <code>app.time.value</code> in a click handler (begin with <code>Infinity</code>).</td></tr>
           <tr><td><code>animate(object, { field: getter })</code></td><td>Drive fields of anything that isn't created with props: a camera, a material, a light. Returns a stop function.</td></tr>
           <tr><td><code>k.at(t)</code></td><td>Sample any keyframes directly, without signals.</td></tr>
         </table>
@@ -171,7 +171,7 @@ chaseCamera(app, car, { distance: 7, height: 2.5, side: keyframes(t, [[0, 0], [4
         <h3>Camera rigs</h3>
         <table>
           <tr><th>Function</th><th>What it does</th></tr>
-          <tr><td><code>chaseCamera(app, node, { distance, height, side, lookAhead })</code></td><td>Stay behind a moving node, looking ahead. Animate <code>side</code> to swing round it.</td></tr>
+          <tr><td><code>chaseCamera(app, node, { distance, height, angle, side, lookAhead, lookHeight })</code></td><td>Follow a moving node, looking ahead. <code>angle</code> is degrees around it: 0 behind, 90 its right side, 180 in front. Every option can be animated, e.g. <code>angle: tween(t, 0, 90, { duration: 8 })</code> swings from behind to the side.</td></tr>
           <tr><td><code>orbitCamera(app, { target, radius, height, speed })</code></td><td>Circle a point or a node at <code>speed</code> degrees per second.</td></tr>
           <tr><td><code>animate(app.camera, { position, target, fov })</code></td><td>Keyframe the camera yourself.</td></tr>
         </table>

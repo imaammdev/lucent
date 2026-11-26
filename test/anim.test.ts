@@ -160,3 +160,14 @@ describe('follow', () => {
     t.value = 9; expect(v3.distance(n.position, [0, 0, 10])).toBeLessThan(1e-3);
   });
 });
+
+describe('event-started animation', () => {
+  it('tween waits for a start signal set at click time', () => {
+    const t = signal(0), clickedAt = signal(Infinity);
+    const k = tween(t, 1, 0, { start: clickedAt, duration: 1, ease: 'linear' });
+    t.value = 5; expect(k()).toBe(1);
+    clickedAt.value = 5;
+    t.value = 5.5; expect(k()).toBe(0.5);
+    t.value = 9; expect(k()).toBe(0);
+  });
+});
