@@ -384,19 +384,28 @@ async function inspectModels(page, o, report) {
     ['front (+z)', [0, 0.08, 1]], ['left side (+x)', [1, 0.08, 0]], ['three-quarter front', [0.75, 0.45, 0.85]],
     ['back (−z)', [0, 0.08, -1]], ['top', [0, 1, 0.0001]], ['three-quarter back', [-0.75, 0.45, -0.85]],
   ];
-  const first = info.models[0];
-  const viewBounds = first ? { min: first.min, max: first.max } : info.bounds;
-  if (!viewBounds || !Number.isFinite(viewBounds.min[0])) return;
-  const tiles = [];
-  for (const [label, dir] of VIEWS) tiles.push({ label, png: await shoot(dir, viewBounds, first ? 0 : null) });
-  report.views = await sheet(tiles, 3, join(o.out, 'views.png'));
-  if (info.models.length > 1) report.warnings.push(`views.png shows the first of ${info.models.length} models ("${first.name}").`);
+  // One views sheet per model (up to 8), named after it when there are several.
+  const fileName = (m, i) => (info.models.length > 1 ? `-${String(m.name || 'model').replace(/[^\w-]+/g, '_')}${info.models.filter((x) => x.name === m.name).length > 1 ? `-${i + 1}` : ''}` : '');
+  report.views = [];
+  if (info.models.length) {
+    for (const [i, m] of info.models.slice(0, 8).entries()) {
+      const tiles = [];
+      for (const [label, dir] of VIEWS) tiles.push({ label: `${m.name}: ${label}`, png: await shoot(dir, { min: m.min, max: m.max }, i) });
+      report.views.push(await sheet(tiles, 3, join(o.out, `views${fileName(m, i)}.png`)));
+    }
+    if (info.models.length > 8) report.warnings.push(`Only the first 8 of ${info.models.length} models have views sheets.`);
+  } else {
+    if (!info.bounds || !Number.isFinite(info.bounds.min[0])) return;
+    const tiles = [];
+    for (const [label, dir] of VIEWS) tiles.push({ label, png: await shoot(dir, info.bounds, null) });
+    report.views.push(await sheet(tiles, 3, join(o.out, 'views.png')));
+  }
 
   // Each joint at its limits, framed on the parts it moves and seen along its axis (the clearest view of a swing).
-  const joints = info.models.flatMap((m, mi) => m.joints.map((j) => ({ ...j, mi })));
+  const joints = info.models.flatMap((m, mi) => m.joints.map((j) => ({ ...j, mi, label: info.models.length > 1 ? `${m.name}.${j.name}` : j.name })));
   report.joints = [];
-  const PER = 4;
-  for (let start = 0; start < Math.min(joints.length, 24); start += PER) {
+  const PER = 4, MAX = 48;
+  for (let start = 0; start < Math.min(joints.length, MAX); start += PER) {
     const jt = [];
     for (const j of joints.slice(start, start + PER)) {
       const lo = j.type === 'spin' ? 0 : j.min ?? (j.type === 'slide' ? 0 : -45), hi = j.type === 'spin' ? 90 : j.max ?? (j.type === 'slide' ? 0.5 : 45);
@@ -431,13 +440,13 @@ async function inspectModels(page, o, report) {
       else { const s = Math.sign(a[0] + a[1] + a[2] || 1); dir = [a[0] * s + 0.25, a[1] * s + 0.3, a[2] * s + 0.25]; }
       for (const [tag, v] of [['min', lo], ['max', hi]]) {
         await page.evaluate(({ mi, name, v }) => { window.__lucentModels[mi].joints[name].value = v; }, { mi: j.mi, name: j.name, v });
-        jt.push({ label: `${j.name} ${tag}: ${v}${unit}`, png: await shoot(dir, frame.bounds, j.mi) });
+        jt.push({ label: `${j.label} ${tag}: ${v}${unit}`, png: await shoot(dir, frame.bounds, j.mi) });
       }
       await page.evaluate(({ mi, name, v }) => { window.__lucentModels[mi].joints[name].value = v; }, { mi: j.mi, name: j.name, v: j.value });
     }
     if (jt.length) report.joints.push(await sheet(jt, 2, join(o.out, `joints-${start / PER + 1}.png`)));
   }
-  if (joints.length > 24) report.warnings.push(`Only the first 24 of ${joints.length} joints are in the joints sheets.`);
+  if (joints.length > MAX) report.warnings.push(`Only the first ${MAX} of ${joints.length} joints are in the joints sheets.`);
   await page.evaluate(() => {
     const app = window.__lucentApps[0], s = window.__lucentCam;
     if (s) Object.assign(app.camera, { position: s.position, target: s.target, fov: s.fov, up: s.up });
@@ -459,7 +468,7 @@ function print(r) {
     for (const p of m.parts) console.log(`    ${p.name.padEnd(18)} ${p.size.join(' × ')} m at ${JSON.stringify(p.center)}`);
     for (const j of m.joints) console.log(`    joint ${j.name}: ${j.type}${j.min !== null || j.max !== null ? ` ${j.min ?? '−∞'}..${j.max ?? '∞'}` : ''}, now ${j.value}`);
   }
-  if (r.views) console.log(`  views: ${r.views}`);
+  if (r.views?.length) console.log(`  views: ${r.views.join(', ')}`);
   if (r.joints?.length) console.log(`  joints: ${r.joints.join(', ')}`);
 }
 

@@ -32,13 +32,21 @@ export interface HumanoidOptions {
   colors?: { skin?: ColorInput; top?: ColorInput; bottom?: ColorInput; shoes?: ColorInput };
   /** How far the arms angle out in the rest pose, degrees. Default 35 (an A-pose; keeps arms off the body). */
   armAngle?: number;
+  /** 'short' sleeves (default: top colour on the upper arm), 'long' (top colour to the wrist), or 'none'. */
+  sleeves?: 'short' | 'long' | 'none';
+  /** 'trousers' (default), 'shorts' (skin below the knee), 'skirt' (flares to the knee) or 'robe' (flares to the ankle, hiding the legs). */
+  legwear?: 'trousers' | 'shorts' | 'skirt' | 'robe';
+  /** A round belly, 0 (none) .. 1 (big). Default 0. */
+  belly?: number;
 }
 
 /** Points on the skeleton in the model's frame (feet on the ground at y = 0, facing +z), for placing your own shapes. */
 export interface Landmarks {
-  head: Vec3; headTop: number; headRadius: number; neck: Vec3; chest: Vec3; hips: Vec3;
+  head: Vec3; headTop: Vec3; headRadius: number; neck: Vec3; chest: Vec3; hips: Vec3;
   shoulderLeft: Vec3; elbowLeft: Vec3; wristLeft: Vec3; handLeft: Vec3;
   hipLeft: Vec3; kneeLeft: Vec3; ankleLeft: Vec3; toeLeft: Vec3;
+  shoulderRight: Vec3; elbowRight: Vec3; wristRight: Vec3; handRight: Vec3;
+  hipRight: Vec3; kneeRight: Vec3; ankleRight: Vec3; toeRight: Vec3;
   /** The face's front surface, for eyes and mouth: centre of the face. */
   face: Vec3;
 }
@@ -94,14 +102,20 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
   const along = (p: Vec3, d: number): Vec3 => [p[0] + dir[0] * d, p[1] + dir[1] * d, p[2] + dir[2] * d];
 
   const at: Landmarks = {
-    head: [0, H - headR, 0.01 * H], headTop: H, headRadius: headR, neck: [0, shoulderY, 0], chest: [0, chestY, 0], hips: [0, hipY, 0],
+    head: [0, H - headR, 0.01 * H], headTop: [0, H, 0.01 * H], headRadius: headR, neck: [0, shoulderY, 0], chest: [0, chestY, 0], hips: [0, hipY, 0],
     shoulderLeft: [sx, shoulderY - 0.02 * H, 0], elbowLeft: [0, 0, 0], wristLeft: [0, 0, 0], handLeft: [0, 0, 0],
     hipLeft: [hx, hipY - 0.02 * H, 0], kneeLeft: [hx, kneeY, 0.008 * H], ankleLeft: [hx, ankleY, 0], toeLeft: [hx, 0.02 * H, 0.1 * H * (st.heads < 4 ? 0.9 : 1)],
     face: [0, H - headR * 1.05, 0.01 * H + headR * 0.97],
+    // Right side: filled in below by mirroring the left.
+    shoulderRight: [0, 0, 0], elbowRight: [0, 0, 0], wristRight: [0, 0, 0], handRight: [0, 0, 0],
+    hipRight: [0, 0, 0], kneeRight: [0, 0, 0], ankleRight: [0, 0, 0], toeRight: [0, 0, 0],
   };
   at.elbowLeft = along(at.shoulderLeft, upper);
   at.wristLeft = along(at.elbowLeft, fore);
   at.handLeft = along(at.wristLeft, H * 0.035);
+  for (const k of ['shoulder', 'elbow', 'wrist', 'hand', 'hip', 'knee', 'ankle', 'toe'] as const) {
+    (at as unknown as Record<string, Vec3>)[`${k}Right`] = mirrorX((at as unknown as Record<string, Vec3>)[`${k}Left`]);
+  }
 
   // Skeleton: positions are relative to each parent's pivot. Limb frames are turned to lie along the limb.
   const parts: Record<string, PartSpec> = {
@@ -125,11 +139,13 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
   const t = H * 0.01 * build; // thickness unit
   // Legs never touch each other (or the skin would merge them): thighs stay thinner than the hip spacing allows.
   const thigh = Math.min(5.6 * t, hx * 0.78);
+  const sleeves = options.sleeves ?? 'short', legwear = options.legwear ?? 'trousers', belly = Math.max(0, Math.min(1, options.belly ?? 0));
+  const upperColor = sleeves === 'none' ? skin : top, foreColor = sleeves === 'long' ? top : skin;
   const arm = (sgn: 1 | -1) => {
     const s = sgn > 0 ? (p: Vec3) => p : mirrorX;
     return [
-      { capsule: [s(at.shoulderLeft), s(at.elbowLeft)] as [Vec3, Vec3], radius: [4.4 * t, 3.8 * t] as [number, number], color: top },
-      { capsule: [s(at.elbowLeft), s(at.wristLeft)] as [Vec3, Vec3], radius: [3.7 * t, 3.1 * t] as [number, number], color: skin },
+      { capsule: [s(at.shoulderLeft), s(at.elbowLeft)] as [Vec3, Vec3], radius: [4.4 * t, 3.8 * t] as [number, number], color: upperColor },
+      { capsule: [s(at.elbowLeft), s(at.wristLeft)] as [Vec3, Vec3], radius: [3.7 * t, 3.1 * t] as [number, number], color: foreColor },
       { sphere: s(at.handLeft), radius: 4.0 * t * (st.heads < 4 ? 1.15 : 1), color: skin },
     ] as BlobShape[];
   };
@@ -138,7 +154,7 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
     const footC: Vec3 = [at.ankleLeft[0], ankleY * 0.75, at.toeLeft[2] * 0.45];
     return [
       { capsule: [s(at.hipLeft), s(at.kneeLeft)] as [Vec3, Vec3], radius: [thigh, thigh * 0.82] as [number, number], color: bottom },
-      { capsule: [s(at.kneeLeft), s(at.ankleLeft)] as [Vec3, Vec3], radius: [thigh * 0.82, thigh * 0.64] as [number, number], color: bottom },
+      { capsule: [s(at.kneeLeft), s(at.ankleLeft)] as [Vec3, Vec3], radius: [thigh * 0.82, thigh * 0.64] as [number, number], color: legwear === 'shorts' || legwear === 'skirt' ? skin : bottom },
       { ellipsoid: s(footC), radii: [4.2 * t, Math.max(ankleY * 0.85, 2.5 * t), at.toeLeft[2] * 0.75] as Vec3, color: shoes },
     ] as BlobShape[];
   };
@@ -150,6 +166,13 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
     { sphere: at.head, radius: headR, color: skin },
     ...arm(1), ...arm(-1), ...leg(1), ...leg(-1),
   ];
+  if (belly > 0) shapes.push({ ellipsoid: [0, hipY + torsoH * 0.38, 5 * t * belly], radii: [sx * (0.8 + 0.25 * belly), torsoH * (0.3 + 0.12 * belly), 9 * t * (1 + 0.6 * belly)], color: top });
+  if (legwear === 'skirt' || legwear === 'robe') {
+    // A flared cone from the waist; a robe reaches the ankles and hides the legs.
+    const hemY = legwear === 'robe' ? ankleY + H * 0.02 : kneeY + (hipY - kneeY) * 0.15;
+    const hemR = hx * 2 + thigh * (legwear === 'robe' ? 1.5 : 1.2);
+    shapes.push({ capsule: [[0, hipY + torsoH * 0.12, 0], [0, hemY, 0]], radius: [hx * 1.6, hemR], color: bottom });
+  }
 
   const size = { height: H, headRadius: headR, legLength: hipY, armLength: upper + fore };
   // Rest-pose frames of every part, by composing positions and rotations down the chain.
@@ -177,7 +200,7 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
       const headPivotY = neckTop;
       // Positions relative to the head pivot (the neck top).
       const hc: Vec3 = [at.head[0], at.head[1] - headPivotY, at.head[2]];
-      const eyeR = r * 0.16 * k * (st.heads < 4 ? 1.25 : 1);
+      const eyeR = r * 0.16 * k * (st.heads < 4 ? 1.25 : st.heads < 6 ? 1.18 : 1);
       const ex = r * 0.36, ey = hc[1] + r * 0.08, ez = hc[2] + Math.sqrt(Math.max(0, r * r - ex * ex - (r * 0.08) ** 2)) - eyeR * 0.45;
       const face: Record<string, PartSpec> = {
         eyeLeft: { parent: 'head', shape: sphere(eyeR), material: { color: o.eye ?? '#ffffff', roughness: 0.15, clearcoat: 1 }, position: [ex, ey, ez], mirror: 'x' },

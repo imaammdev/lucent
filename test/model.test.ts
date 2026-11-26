@@ -223,3 +223,20 @@ describe('outlines', () => {
     expect(skinOutline.geometry).toBe(m.meshes.s.geometry);
   });
 });
+
+describe('one-sided parts in mirrored branches', () => {
+  it('mirror: false keeps a prop on one side; a twin can be a parent', () => {
+    const m = model({ parts: {
+      armLeft: { position: [0.3, 1, 0], mirror: 'x' },
+      handLeft: { parent: 'armLeft', position: [0, -0.5, 0] },
+      shield: { parent: 'handLeft', shape: box(0.3, 0.3, 0.05), mirror: false },
+      sword: { parent: 'handRight', shape: box(0.05, 0.8, 0.05), position: [0, -0.4, 0] },
+    } });
+    expect(Object.keys(m.meshes).sort()).toEqual(['shield', 'sword']);
+    m.updateWorld();
+    expect(m.meshes.shield.worldMatrix[12]).toBeCloseTo(0.3);
+    expect(m.meshes.sword.worldMatrix[12]).toBeCloseTo(-0.3);
+    expect(m.meshes.sword.worldMatrix[13]).toBeCloseTo(0.1);
+    expect(() => model({ parts: { a: { parent: 'handRigth' } } })).toThrow(/isn't a part/);
+  });
+});

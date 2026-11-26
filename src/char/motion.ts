@@ -26,8 +26,10 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 
 /** Live motion state; change `wave` or call `play` any time. */
 export class Motion {
-  /** Hold a gesture while true: `motion.gesture = 'wave'` (or null to stop). */
+  /** Hold a gesture while set: `motion.gesture = 'wave'`; `null` stops it. */
   gesture: Gesture | null = null;
+  /** Which arm waves and points ('cheer' uses both). Default 'right', so a prop can stay in the left hand. */
+  arm: 'left' | 'right' = 'right';
   private gestureUntil = -1;
   private weights = { walk: 0, run: 0, air: 0, gesture: 0 };
   private phase = 0;
@@ -50,10 +52,12 @@ export class Motion {
     };
   }
 
-  /** Do a gesture for a while: `motion.play('wave', 2)`. */
-  play(g: Gesture, seconds = 2) {
+  /** Do a gesture for a while: `motion.play('wave', 2)` or `motion.play('point', { seconds: 3, arm: 'left' })`. */
+  play(g: Gesture, options: number | { seconds?: number; arm?: 'left' | 'right' } = 2) {
+    const o = typeof options === 'number' ? { seconds: options } : options;
     this.gesture = g;
-    this.gestureUntil = this.time + seconds;
+    if (o.arm) this.arm = o.arm;
+    this.gestureUntil = this.time + (o.seconds ?? 2);
   }
 
   /** Stop driving the joints (they keep their last pose). */
@@ -117,7 +121,7 @@ export class Motion {
       // Gestures on the right arm (wave, point) or both (cheer).
       const g = w.gesture, gesture = this.gesture;
       if (g > 0.001 && gesture) {
-        const both = gesture === 'cheer', mine = both || side < 0;
+        const both = gesture === 'cheer', mine = both || (this.arm === 'right' ? side < 0 : side > 0);
         if (mine) {
           if (gesture === 'wave') { shoulder += (-15 - shoulder) * g; upper += (135 - upper) * g; fore += (-45 - 38 * Math.sin(t * 9) - fore) * g; }
           if (gesture === 'cheer') { shoulder += (-10 - shoulder) * g; upper += (150 + 8 * Math.sin(t * 8) - upper) * g; fore += (-15 - fore) * g; }
@@ -142,7 +146,7 @@ export class Motion {
       const local = m4.transformPoint(inv, p), hw = headNode.worldMatrix, hp = m4.transformPoint(inv, [hw[12], hw[13], hw[14]]);
       const d = [local[0] - hp[0], local[1] - hp[1], local[2] - hp[2]];
       yaw = Math.max(-70, Math.min(70, (Math.atan2(d[0], d[2]) * 180) / Math.PI));
-      pitch = Math.max(-30, Math.min(30, (-Math.atan2(d[1], Math.hypot(d[0], d[2])) * 180) / Math.PI));
+      pitch = Math.max(-18, Math.min(18, (-Math.atan2(d[1], Math.hypot(d[0], d[2])) * 180) / Math.PI * 0.6));
       if (d[2] < 0 && Math.abs(yaw) >= 69) yaw = Math.sign(yaw) * 70; // behind: turn as far as it can
     }
     this.head.yaw += (yaw - this.head.yaw) * k(6);

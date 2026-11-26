@@ -55,8 +55,10 @@ export interface PartSpec {
   /**
    * `'x'` also builds a mirror twin on the other side (x negated), with all its child parts. Names swap
    * Left↔Right (`wheelLeft` makes `wheelRight`), otherwise get `Mirror` appended. +x is the model's left.
+   * `false` on a part inside a mirrored branch keeps it on this side only (a prop held in one hand). To put a part
+   * on the twin side only, name the twin as its parent: `pan: { parent: 'handRight', … }`.
    */
-  mirror?: 'x';
+  mirror?: 'x' | false;
   /**
    * Place the pivot on the parent's surface instead of at `position`: look at the parent from `side` and
    * find its surface at `at` (two coordinates on that view: x,y for front/back; z,y for left/right; x,z for top/bottom).
@@ -87,6 +89,8 @@ export interface OutlineSpec {
 }
 
 export interface Blueprint {
+  /** The model's name (shown by `lucent check --model`). Default 'model'. */
+  name?: string;
   /** Named materials for the parts to use. */
   materials?: Record<string, MaterialRef>;
   /** The material for parts that don't name one. Default a light grey plastic. */
@@ -258,13 +262,25 @@ export function model(bp: Blueprint): Model {
     return new StandardMaterial(ref);
   };
 
+  // Mirror twins' names (twin → the part it copies), so a part can name a twin as its parent.
+  const inMirroredBranch = (n: string): boolean => {
+    const seen = new Set<string>(); // a broken blueprint may loop; the loop check below reports it
+    for (let up: string | undefined = n; up !== undefined && !seen.has(up); up = bp.parts[up]?.parent) {
+      seen.add(up);
+      if (bp.parts[up]?.mirror === 'x') return true;
+    }
+    return false;
+  };
+  const twinOf = new Map<string, string>();
+  for (const n of names) if (inMirroredBranch(n) && bp.parts[n].mirror !== false) twinOf.set(swapSide(n), n);
+  const known = [...names, ...twinOf.keys()];
   // Check the tree: parents exist, no cycles, no mirror inside a mirrored branch.
   for (const [name, p] of Object.entries(bp.parts)) {
-    if (p.parent !== undefined && !(p.parent in bp.parts)) {
-      throw new Error(`[lucent] part "${name}" has parent "${p.parent}", which isn't a part. Parts: ${close(names, p.parent)}.`);
+    if (p.parent !== undefined && !(p.parent in bp.parts) && !twinOf.has(p.parent)) {
+      throw new Error(`[lucent] part "${name}" has parent "${p.parent}", which isn't a part. Parts: ${close(known, p.parent)}.`);
     }
     const seen = new Set([name]);
-    let up = p.parent;
+    let up = p.parent !== undefined && twinOf.has(p.parent) ? twinOf.get(p.parent) : p.parent;
     while (up !== undefined) {
       if (seen.has(up)) throw new Error(`[lucent] parts form a loop: ${[...seen, up].join(' → ')}.`);
       seen.add(up);
@@ -282,7 +298,7 @@ export function model(bp: Blueprint): Model {
   }
 
   const out = new Model();
-  out.name = 'model';
+  out.name = bp.name ?? 'model';
   const jointNodes: Record<string, Group> = {};
   const children = new Map<string | undefined, string[]>();
   for (const n of names) {
@@ -372,12 +388,15 @@ export function model(bp: Blueprint): Model {
       out.meshes[mesh.name] = mesh;
     });
     for (const c of children.get(name) ?? []) {
-      if (!bp.parts[c].mirror) build(c, jointNode, name, mirrored);
+      if (mirrored && bp.parts[c].mirror === false) continue; // stays on the original side only
+      if (bp.parts[c].mirror !== 'x') build(c, jointNode, name, mirrored);
       else {
         build(c, jointNode, name, false);
         build(c, jointNode, name, true);
       }
     }
+    // Parts that name this twin as their parent: built here once, unmirrored.
+    if (mirrored) for (const c of children.get(id) ?? []) build(c, jointNode, name, false);
   };
   for (const n of children.get(undefined) ?? []) {
     build(n, out, undefined, false);
