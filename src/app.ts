@@ -40,7 +40,8 @@ export interface AppOptions extends PostOptions {
   background?: 'environment' | 'transparent' | ColorInput;
   /** 0 = sharp environment, 1 = a smooth gradient. Default: the environment's (0.55 studio, sharp outdoors). */
   backgroundBlur?: number;
-  ground?: boolean | GroundOptions;
+  /** true | false | a colour | { y, color, radius, roughness }. */
+  ground?: boolean | ColorInput | GroundOptions;
   fog?: FogOptions;
   /** A key light with soft shadows, matched to the environment. Default true. */
   sun?: boolean | SunOptions;

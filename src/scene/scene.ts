@@ -49,7 +49,9 @@ export class Scene extends Node {
     this.background = bg === 'environment' || bg === 'transparent' ? bg : Color.from(bg);
   }
 
-  setGround(g: boolean | GroundOptions) {
+  setGround(input: boolean | ColorInput | GroundOptions) {
+    const plain = typeof input === 'string' || typeof input === 'number' || Array.isArray(input) || input instanceof Color;
+    const g = plain ? { color: input as ColorInput } : (input as boolean | GroundOptions);
     if (typeof g === 'boolean') {
       this.ground.enabled = g;
       return;
