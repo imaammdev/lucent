@@ -22,7 +22,7 @@ struct Frame {
   cascades: vec4f,     // cascade far distances (view depth)
   aoParams: vec4f,     // ao intensity, floor-to-sky sweep height (dir.y), ground wetness, fog height (0 = uniform)
   clouds: vec4f,       // cover, wind x, wind z (m/s), -
-  cloudColor: vec4f,   // rgb, -
+  cloudColor: vec4f,   // rgb, ground pattern (0 none, 1 forest, 2 grass, 3 dirt, 4 sand)
 }
 struct Light {
   position: vec3f, kind: u32,      // 0 directional, 1 point, 2 spot, 3 rect
@@ -129,6 +129,78 @@ fn lc_cloudFbm(p0: vec2f) -> f32 {
   var p = p0; var a = 0.5; var s = 0.0;
   for (var i = 0; i < 5; i++) { s += a * lc_cloudNoise(p); p = p * 2.03 + vec2f(17.1, 9.3); a *= 0.5; }
   return s;
+}
+fn lc_hash2(p: vec2f) -> vec2f { return fract(sin(vec2f(dot(p, vec2f(127.1, 311.7)), dot(p, vec2f(269.5, 183.3)))) * 43758.5453); }
+/** Scattered leaf (or pebble) shapes on a grid: returns (hash a, hash b, edge 0..1, coverage). */
+fn lc_scatter(p: vec2f, k: f32, size: vec2f) -> vec4f {
+  let cell = floor(p);
+  var best = vec4f(0.0);
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let c = cell + vec2f(f32(i), f32(j));
+      let h = lc_hash2(c + k);
+      let d = p - (c + h);
+      let a = h.x * 6.2831;
+      let r = vec2f(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y);
+      let e = length(r / (size * (0.75 + 0.5 * h.y)));
+      let m = 1.0 - smoothstep(0.8, 1.0, e);
+      if (m > best.w) { best = vec4f(h.y, lc_cloudHash(c + k + 7.0), e, m); }
+    }
+  }
+  return best;
+}
+/** Ground detail: rgb albedo and an occlusion term, from the ground colour, a pattern id and the pixel footprint (m). */
+fn lc_groundPattern(xz: vec2f, base: vec3f, kind: f32, fp: f32) -> vec4f {
+  let big = lc_cloudFbm(xz * 0.35);
+  let mid = lc_cloudFbm(xz * 1.7 + 5.0);
+  let near = 1.0 - smoothstep(0.012, 0.05, fp);     // fine detail only where a pixel is small enough to show it
+  var col = base * (0.82 + 0.36 * big);
+  var ao = 1.0;
+  if (kind < 1.5) {
+    // Forest floor: dark soil showing through drifts of fallen leaves in browns, rusts and ochres.
+    let soil = base * vec3f(0.55, 0.5, 0.48);
+    let drift = smoothstep(0.32, 0.62, big * 0.7 + mid * 0.5);
+    col = mix(soil, base * (0.9 + 0.2 * mid), drift * 0.85);
+    var leaves = vec3f(0.0);
+    var cover = 0.0;
+    for (var l = 0; l < 2; l++) {
+      let s = lc_scatter(xz * (11.0 + f32(l) * 3.0) + f32(l) * 13.7, f32(l) * 3.1, vec2f(0.48, 0.26));
+      let pick = s.x;
+      var lc = base * vec3f(1.45, 1.05, 0.66);
+      if (pick > 0.25) { lc = base * vec3f(1.2, 0.82, 0.55); }
+      if (pick > 0.5) { lc = base * vec3f(1.75, 1.42, 0.78); }
+      if (pick > 0.7) { lc = base * vec3f(0.72, 0.62, 0.5); }
+      if (pick > 0.88) { lc = base * vec3f(1.55, 0.78, 0.45); }
+      lc *= 0.85 + 0.3 * s.y;
+      let m = s.w * (0.55 + 0.45 * drift);
+      leaves = mix(leaves, lc * (0.8 + 0.2 * (1.0 - s.z)), m);
+      cover = max(cover, m);
+      ao = min(ao, mix(1.0, 0.72, smoothstep(0.55, 1.0, s.z) * s.w));
+    }
+    col = mix(col, mix(col, leaves, cover), near);
+    // Faint twigs.
+    let tw = abs(fract(dot(xz, vec2f(0.8, 0.6)) * 2.3 + lc_cloudNoise(xz * 3.0) * 2.0) - 0.5);
+    col = mix(col, base * 0.45, (1.0 - smoothstep(0.0, 0.012, tw)) * step(0.72, lc_cloudNoise(xz * 0.9)) * near);
+  } else if (kind < 2.5) {
+    // Grass: blades of light and dark green, drier patches.
+    let dry = smoothstep(0.55, 0.75, big);
+    col = mix(base * (0.8 + 0.35 * mid), base * vec3f(1.35, 1.2, 0.7), dry * 0.6);
+    let blades = lc_cloudNoise(xz * vec2f(60.0, 18.0)) * 0.6 + lc_cloudNoise(xz * vec2f(17.0, 55.0)) * 0.4;
+    col *= mix(1.0, 0.75 + 0.5 * blades, near);
+    ao = mix(1.0, 0.85 + 0.15 * blades, near);
+  } else if (kind < 3.5) {
+    // Dirt: lumpy earth with small stones.
+    col = base * (0.7 + 0.5 * mid) * (0.85 + 0.3 * big);
+    let s = lc_scatter(xz * 9.0, 2.0, vec2f(0.32, 0.26));
+    let stone = s.w * step(0.6, s.x);
+    col = mix(col, mix(col, base * (1.25 + 0.4 * s.y) * vec3f(0.95, 0.95, 1.0), stone), near);
+    ao = mix(1.0, mix(1.0, 0.75, smoothstep(0.6, 1.0, s.z) * stone), near);
+  } else {
+    // Sand: wind ripples.
+    let rip = sin(xz.x * 9.0 + lc_cloudNoise(xz * 1.3) * 6.0) * 0.5 + 0.5;
+    col = base * (0.9 + 0.15 * big) * mix(1.0, 0.92 + 0.12 * rip, near);
+  }
+  return vec4f(col, ao);
 }
 /** A layer of drifting clouds, lit from the sun's side: returns colour (rgb) and coverage (a). */
 fn lc_clouds(dir: vec3f) -> vec4f {
@@ -643,6 +715,7 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
 @fragment fn fs(in: GOut) -> @location(0) vec4f {
   let P = in.world;
   let N = vec3f(0.0, 1.0, 0.0);
+  let fp = length(fwidth(P.xz));
   let V = normalize(frame.cameraPos.xyz - P);
   let d = length(P.xz) / frame.bgParams.w;
   let fade = smoothstep(0.2, 1.0, d);
@@ -657,6 +730,11 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
   s.cc = 0.0;
   s.ccRough = 0.0;
   s.specular = 0.5;
+  if (frame.cloudColor.w > 0.5) {
+    let gp = lc_groundPattern(P.xz, s.albedo, frame.cloudColor.w, fp);
+    s.albedo = gp.rgb;
+    s.ao = gp.a;
+  }
   if (frame.bg.w > 1.5) {
     // Transparent background: a shadow catcher. Compare lit vs unshadowed-by-geometry.
     var white = s;

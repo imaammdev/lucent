@@ -27,6 +27,12 @@ export interface MaterialOptions {
   displacement?: Expr;
   /** Skip fog for this material. */
   fog?: boolean;
+  /**
+   * Cut-out: parts whose alpha (the `map`'s alpha × opacity) is below this aren't drawn at all, with soft
+   * anti-aliased edges, and they cast cut-out shadows. For leaves, fronds, grass, lace and fences drawn on a texture
+   * with a transparent background. 0.5 is typical; 0 = off. Stays opaque (no sorting), so thousands of cards are cheap.
+   */
+  alphaTest?: number;
 }
 
 export interface StandardOptions extends MaterialOptions {
@@ -77,6 +83,8 @@ export abstract class Material {
   map: Texture | null = null;
   depthWrite: boolean | null = null;
   fog = true;
+  /** Cut-out threshold (0 = off). Set it when creating the material. */
+  alphaTest = 0;
 
   /** Shader expressions per slot (null = use the constant). */
   nodes: Record<string, Expr | null> = {};
@@ -104,6 +112,7 @@ export abstract class Material {
     if (o.map) this.map = o.map;
     if (o.depthWrite !== undefined) this.depthWrite = o.depthWrite;
     if (o.fog !== undefined) this.fog = o.fog;
+    if (o.alphaTest !== undefined) this.alphaTest = Math.max(0, Math.min(1, o.alphaTest));
     if (o.displacement) this.nodes.displacement = o.displacement;
     if (this.nodes.opacity && o.transparent === undefined) this.transparent = true;
   }

@@ -474,7 +474,8 @@ export class Renderer {
     const cc = sc && sc.color !== undefined ? Color.from(sc.color) : ec?.color ?? new Color(1, 1, 1);
     const speed = sc ? sc.speed ?? 12 : 12, dir = ((sc ? sc.direction ?? 30 : 30) * Math.PI) / 180;
     f.set([cover, speed * Math.sin(dir), -speed * Math.cos(dir), 0], 128);
-    f.set([cc.r, cc.g, cc.b, 0], 132);
+    const pattern = { none: 0, forest: 1, grass: 2, dirt: 3, sand: 4 }[g.pattern] ?? 0;
+    f.set([cc.r, cc.g, cc.b, pattern], 132);
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
   }
 
@@ -564,7 +565,7 @@ export class Renderer {
     }
     const rep = mat.map?.options.repeat ?? [1, 1];
     o.set([rep[0], rep[1], std ? std.transmission : 0, std ? std.thickness : 0], 32);
-    ou.set([m.lightMask >>> 0, m.receiveShadow ? 1 : 0, std ? Math.round(std.ior * 1000) : 1500, 0], 36);
+    ou.set([m.lightMask >>> 0, m.receiveShadow ? 1 : 0, std ? Math.round(std.ior * 1000) : 1500, Math.round(mat.alphaTest * 1000)], 36);
     const program = getProgram(mat);
     program.uniforms.forEach((un, i) => o.set(un.read(), 40 + i * 4));
     this.device.queue.writeBuffer(gpu.buffer, 0, this.objectData);
@@ -596,7 +597,7 @@ export class Renderer {
     const module = this.module(program.code);
     const vertex: GPUVertexState = {
       module,
-      entryPoint: shadow ? 'vs_shadow' : 'vs',
+      entryPoint: shadow ? (mat.alphaTest > 0 ? 'vs_shadow_cut' : 'vs_shadow') : 'vs',
       buffers: [{
         arrayStride: 48,
         attributes: [
@@ -612,6 +613,7 @@ export class Renderer {
         label: 'lucent shadow',
         layout: this.shadowLayout,
         vertex,
+        fragment: mat.alphaTest > 0 ? { module, entryPoint: 'fs_shadow', targets: [] } : undefined,
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less', depthBias: 1, depthBiasSlopeScale: 1.5 },
       });
@@ -641,7 +643,7 @@ export class Renderer {
         fragment: { module, entryPoint: 'fs', targets: [{ format: HDR_FORMAT, blend }] },
         primitive: { topology: 'triangle-list', cullMode: cull },
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: depthWrite, depthCompare: 'less' },
-        multisample: { count: this.samples },
+        multisample: { count: this.samples, alphaToCoverageEnabled: mat.alphaTest > 0 && this.samples > 1 && !mat.transparent },
       });
     }
     this.pipelines.set(key, p);

@@ -13,6 +13,8 @@ export interface CloudOptions {
   direction?: number;
 }
 
+export type GroundPattern = 'none' | 'forest' | 'grass' | 'dirt' | 'sand';
+
 export interface GroundOptions {
   /** Height of the floor. Default 0. */
   y?: number;
@@ -21,6 +23,8 @@ export interface GroundOptions {
   /** Radius where the floor has faded into the background. */
   radius?: number;
   roughness?: number;
+  /** Surface detail drawn into the floor: 'forest' (soil and fallen leaves), 'grass', 'dirt' (earth and stones), 'sand' (wind ripples), or 'none'. Tinted by `color`. */
+  pattern?: GroundPattern;
   /** Wet ground, 0..1: darker damp ground with puddles that mirror the scene and sky. The 'rainy' preset sets 0.7. */
   wet?: number;
 }
@@ -49,6 +53,7 @@ export class Scene extends Node {
     radius: 9,
     roughness: 0.85,
     wet: -1,
+    pattern: 'none',
   };
   fog: { color: Color | null; density: number; height: number } = { color: null, density: 0, height: 0 };
   /** Clouds: null = the environment's own; false = none; or your own cover (0..1), colour, drift speed (m/s) and direction (degrees). */
@@ -79,6 +84,7 @@ export class Scene extends Node {
     if (g.radius !== undefined) this.ground.radius = g.radius;
     if (g.roughness !== undefined) this.ground.roughness = g.roughness;
     if (g.wet !== undefined) this.ground.wet = g.wet;
+    if (g.pattern !== undefined) this.ground.pattern = g.pattern;
     if (g.color !== undefined) this.ground.color = Color.from(g.color);
   }
 

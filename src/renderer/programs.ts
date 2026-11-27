@@ -107,6 +107,12 @@ fn lc_displace(p: vec3f, n: vec3f, uv: vec2f, iid: u32) -> f32 {
   const out = (k: string) => (outputs[k] ? coerce(surf.outputs[k], outputs[k].width, slots[k].width) : null);
 
   const isStandard = material instanceof StandardMaterial;
+  const cut = material.alphaTest > 0;
+  // Cut-out: soft coverage from alpha (alpha-to-coverage turns it into MSAA samples); clearly-outside pixels go.
+  const cutOut = (alpha: string) => cut ? `
+  let cutv = f32(object.mask.w) / 1000.0;
+  if (${alpha} < cutv * 0.3) { discard; }
+  let covered = saturate((${alpha} - cutv) / max(texW, 1e-4) + 0.5);` : '';
   const flat = isStandard && material.flatShading;
 
   const vertex = /* wgsl */ `
@@ -137,6 +143,16 @@ fn lc_world(v: VIn) -> VOut {
   let o = lc_world(v);
   return shadowCam * vec4f(o.worldPos, 1.0);
 }
+${cut ? `
+@vertex fn vs_shadow_cut(v: VIn) -> VOut {
+  var o = lc_world(v);
+  o.clip = shadowCam * vec4f(o.worldPos, 1.0);
+  return o;
+}
+@fragment fn fs_shadow(in: VOut) {
+  let a = textureSample(mapTex, texSampler, in.uv).a * object.color.a * in.icolor.a;
+  if (a < f32(object.mask.w) / 1000.0) { discard; }
+}` : ''}
 `;
 
   const surfaceBlock = `
@@ -158,6 +174,7 @@ fn lc_world(v: VIn) -> VOut {
   let duv1 = dpdx(in.uv);
   let duv2 = dpdy(in.uv);
   let tex = textureSample(mapTex, texSampler, in.uv);
+  let texW = fwidth(tex.a);
   let nrmS = textureSample(normalTex, texSampler, in.uv).xyz;
   let orm = textureSample(ormTex, texSampler, in.uv);
   let emi = textureSample(emissiveTex, texSampler, in.uv).rgb;
@@ -219,13 +236,15 @@ fn lc_world(v: VIn) -> VOut {
     alpha = max(alpha, transmission);
   }
   if (object.emissive.w > 0.5) { col = lc_fog(col, in.worldPos); }
-  return vec4f(col, alpha);
+  ${cut ? `${cutOut('alpha')}
+  return vec4f(col, covered);` : 'return vec4f(col, alpha);'}
 }
 `
     : /* wgsl */ `
 struct Surf { albedo: vec3f, alpha: f32, rough: f32, metal: f32, emissive: vec3f }
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
   let tex = textureSample(mapTex, texSampler, in.uv);
+  let texW = fwidth(tex.a);
   let V = normalize(frame.cameraPos.xyz - in.worldPos);
   let N = normalize(in.normal);
   var s: Surf;
@@ -235,12 +254,14 @@ struct Surf { albedo: vec3f, alpha: f32, rough: f32, metal: f32, emissive: vec3f
   ${surfaceBlock}
   var col = s.albedo + s.emissive;
   if (object.emissive.w > 0.5) { col = lc_fog(col, in.worldPos); }
-  return vec4f(col, saturate(s.alpha));
+  ${cut ? `${cutOut('s.alpha')}
+  return vec4f(col, covered);` : 'return vec4f(col, saturate(s.alpha));'}
 }
 `;
 
   const prepass = /* wgsl */ `
 @fragment fn fs_prepass(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+  ${cut ? `if (textureSample(mapTex, texSampler, in.uv).a * object.color.a * in.icolor.a < f32(object.mask.w) / 1000.0) { discard; }` : ''}
   let N = select(-normalize(in.normal), normalize(in.normal), front);
   return vec4f(normalize((frame.view * vec4f(N, 0.0)).xyz), 1.0);
 }
