@@ -40,13 +40,14 @@ app.add(
 ## createApp(target, options) → Promise<App>
 
 Options (all optional):
-- `environment`: a preset or an `.hdr` URL. For products, characters and machines use `'studio'` or `'overcast'`; `'sunset'` for warm outdoor scenes. The presets:
+- `environment`: a preset or an `.hdr` URL. For products, characters and machines use `'studio'` or `'overcast'`; `'daylight'` for bright, natural outdoor scenes (buildings, gardens, streets, games, explainer videos); `'sunset'` for a warm moody evening. The presets:
   - `'studio'` (default): neutral grey studio, soft key light from above-left. Best for products.
-  - `'sunset'`: golden hour: a warm band of sky at the horizon fading to blue, a low warm sun, cool blue shadows.
+  - `'daylight'`: a clear sunny day: blue sky, a white sun high in front-left (from the camera's side, so fronts facing +z are lit), crisp shadows, warm bounce off the ground. The brightest natural look.
+  - `'sunset'`: golden hour: a warm band of sky at the horizon fading to blue, a low warm sun from behind-right, cool blue shadows. Faces toward the camera are mostly in shade, so the picture is darker and moodier; pick `'daylight'` when things should look bright and clear.
   - `'overcast'`: bright, soft, almost shadowless daylight.
   - `'neon'`: very dark purple, dim violet light. Use with glowing materials and point lights.
   - `'midnight'`: near-black blue night. Dark materials look black; add lights or glow.
-  Studio-like presets (`studio`, `neon`, `midnight`) curve the floor up into a seamless backdrop; outdoor ones (`sunset`, `overcast`) have a real horizon with sky above it. There's no sun disc.
+  Studio-like presets (`studio`, `neon`, `midnight`) curve the floor up into a seamless backdrop; outdoor ones (`daylight`, `sunset`, `overcast`) have a real horizon with sky above it. There's no sun disc.
 - `camera`: `{ position, target, fov }`. Default position [3, 2.2, 4.5], fov 40.
 - `controls`: orbit controls with the mouse. Default true. `{ autoRotate: 12 }` spins slowly.
 - `sun`: true | false | `{ intensity, temperature, direction, angle, castShadow }`. `direction` points from the scene toward the sun, e.g. `[1, 0.3, -0.5]` is a low sun (golden hour), `[0, 1, 0]` straight overhead. Intensity around 2–5; `temperature` 2500–3500 for a warm low sun, 5500–6500 for midday. Each preset sets a matching sun, so you rarely need this.

@@ -33,7 +33,7 @@ export interface SunOptions {
 export type EnvironmentInput = EnvironmentPreset | `${string}.hdr` | (Partial<Omit<EnvironmentOptions, 'hdri'>> & { hdri?: HDRImage | string | null });
 
 export interface AppOptions extends PostOptions {
-  /** A preset ('studio', 'sunset', 'neon', 'overcast', 'midnight'), an HDRI URL, or your own. Default 'studio'. */
+  /** A preset ('studio', 'daylight', 'sunset', 'neon', 'overcast', 'midnight'), an HDRI URL, or your own. Default 'studio'. */
   environment?: EnvironmentInput;
   /** Ground-truth ambient occlusion. Default on. */
   ao?: boolean | AOOptions;

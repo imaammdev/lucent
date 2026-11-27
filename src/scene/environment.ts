@@ -60,7 +60,7 @@ export interface EnvironmentOptions {
   sweep: number;
 }
 
-export type EnvironmentPreset = 'studio' | 'sunset' | 'neon' | 'overcast' | 'midnight';
+export type EnvironmentPreset = 'studio' | 'daylight' | 'sunset' | 'neon' | 'overcast' | 'midnight';
 
 type Preset = Omit<EnvironmentOptions, 'hdri' | 'hdriIntensity' | 'rotation'>;
 
@@ -81,6 +81,26 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 4,
     ground: '#c4c4c8',
     sweep: 0.6,
+  },
+  daylight: {
+    // A clear sunny day: blue sky paling to the horizon, a white sun high in front-left, warm bounce off the ground.
+    zenith: '#4f86d8',
+    horizon: '#d6e6f2',
+    horizonHeight: 0.5,
+    nadir: '#7a776a',
+    intensity: 1.0,
+    softboxes: [
+      { direction: [-0.7, 1.15, 0.85], size: [0.045, 0.045], color: '#fff6e6', intensity: 140, softness: 0.3, key: true },
+      { direction: [0.3, 2, -0.2], size: [1.6, 1.6], color: '#cfe1f7', intensity: 0.75, softness: 1 },
+      { direction: [0.6, -0.4, -0.7], size: [1.4, 0.4], color: '#c9c2a8', intensity: 0.45, softness: 1 },
+    ],
+    sunDirection: [-0.7, 1.15, 0.85],
+    sunColor: '#fff3e2',
+    sunIntensity: 3.8,
+    sunAngle: 1.0,
+    ground: '#a39f90',
+    sweep: 0.035,
+    backgroundBlur: 0.04,
   },
   sunset: {
     zenith: '#3f6fc0',
