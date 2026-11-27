@@ -20,7 +20,7 @@ export { Texture, loadTexture, canvasTexture, checkerTexture, type TextureOption
 export { Node, Group, type FrameInfo, type FrameCallback } from './scene/node.js';
 export { Mesh, InstancedMesh, PerspectiveCamera, type PointerHit, type PointerHandler } from './scene/objects.js';
 export { Light, DirectionalLight, PointLight, SpotLight, RectAreaLight, kelvin, type ShadowSettings, type AnyLight } from './scene/lights.js';
-export { Scene, type GroundOptions, type FogOptions } from './scene/scene.js';
+export { Scene, type GroundOptions, type FogOptions, type CloudOptions } from './scene/scene.js';
 export { Environment, ENVIRONMENTS, type EnvironmentOptions, type EnvironmentPreset, type SoftBox } from './scene/environment.js';
 export { raycast, rayFromCamera, type Ray, type Hit } from './scene/raycast.js';
 

@@ -1,4 +1,5 @@
 import { Geometry } from '../geometry/geometry.js';
+import { Color } from '../math/color.js';
 import { Material, StandardMaterial } from '../material/material.js';
 import { m4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
@@ -15,7 +16,7 @@ import { getProgram } from './programs.js';
 import { BACKGROUND_SHADER, CLUSTER, GROUND_SHADER } from './wgsl.js';
 import { AmbientOcclusion, type AOOptions } from './ao.js';
 
-const FRAME_BYTES = 512;
+const FRAME_BYTES = 544;
 const OBJECT_FLOATS = 72;
 const HDR_FORMAT: GPUTextureFormat = 'rgba16float';
 const DEPTH_FORMAT: GPUTextureFormat = 'depth24plus';
@@ -440,6 +441,13 @@ export class Renderer {
     u.set([this.lights.dirCount, this.lights.total, this.ao.enabled ? 1 : 0, 0], 116);
     f.set(this.lights.cascades, 120);
     f.set([this.ao.intensity, env.sweep, 0, 0], 124);
+    // Clouds: the scene's own, or the environment's; drifting with time.
+    const sc = scene.clouds, ec = env.clouds;
+    const cover = sc === false ? 0 : sc?.cover ?? ec?.cover ?? 0;
+    const cc = sc && sc.color !== undefined ? Color.from(sc.color) : ec?.color ?? new Color(1, 1, 1);
+    const speed = sc ? sc.speed ?? 12 : 12, dir = ((sc ? sc.direction ?? 30 : 30) * Math.PI) / 180;
+    f.set([cover, speed * Math.sin(dir), -speed * Math.cos(dir), 0], 128);
+    f.set([cc.r, cc.g, cc.b, 0], 132);
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
   }
 

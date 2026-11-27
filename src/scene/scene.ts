@@ -2,6 +2,17 @@ import { Node } from './node.js';
 import { Environment, type EnvironmentOptions, type EnvironmentPreset } from './environment.js';
 import { Color, type ColorInput } from '../math/color.js';
 
+export interface CloudOptions {
+  /** How much of the sky is covered, 0 (clear) … 1 (overcast). */
+  cover?: number;
+  /** Cloud colour in sunlight. Default white (or the environment's). */
+  color?: ColorInput;
+  /** How fast they drift, m/s at cloud height. Default 12. */
+  speed?: number;
+  /** Which way they drift, degrees around the vertical (0 = toward -z). Default 30. */
+  direction?: number;
+}
+
 export interface GroundOptions {
   /** Height of the floor. Default 0. */
   y?: number;
@@ -35,6 +46,8 @@ export class Scene extends Node {
     roughness: 0.85,
   };
   fog: { color: Color | null; density: number } = { color: null, density: 0 };
+  /** Clouds: null = the environment's own; false = none; or your own cover (0..1), colour, drift speed (m/s) and direction (degrees). */
+  clouds: CloudOptions | false | null = null;
 
   constructor(env: EnvironmentPreset | Partial<EnvironmentOptions> = 'studio') {
     super();

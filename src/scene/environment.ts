@@ -58,6 +58,8 @@ export interface EnvironmentOptions {
    * horizon: 0.6 is a studio backdrop, 0.03 an outdoor horizon with sky above it.
    */
   sweep: number;
+  /** Clouds in the sky: share of sky covered 0..1 and their colour. Default none. */
+  clouds?: { cover: number; color: ColorInput };
 }
 
 export type EnvironmentPreset = 'studio' | 'daylight' | 'sunset' | 'neon' | 'overcast' | 'rainy' | 'snowy' | 'midnight';
@@ -100,6 +102,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 1.0,
     ground: '#a39f90',
     sweep: 0.035,
+    clouds: { cover: 0.42, color: '#ffffff' },
     backgroundBlur: 0.04,
   },
   sunset: {
@@ -119,6 +122,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 1.2,
     ground: '#9c9282',
     sweep: 0.035,
+    clouds: { cover: 0.3, color: '#ffd9bf' },
     backgroundBlur: 0.04,
   },
   neon: {
@@ -150,6 +154,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 14,
     ground: '#9a9d97',
     sweep: 0.035,
+    clouds: { cover: 0.9, color: '#d9dcdf' },
     backgroundBlur: 0.04,
   },
   rainy: {
@@ -166,6 +171,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 22,
     ground: '#55595a',
     sweep: 0.035,
+    clouds: { cover: 0.97, color: '#8a9098' },
     backgroundBlur: 0.05,
   },
   snowy: {
@@ -185,6 +191,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunAngle: 9,
     ground: '#eef1f5',
     sweep: 0.035,
+    clouds: { cover: 0.8, color: '#e9edf2' },
     backgroundBlur: 0.04,
   },
   midnight: {
@@ -223,6 +230,8 @@ export class Environment {
   sunAngle = 3;
   ground = new Color();
   sweep = 0.6;
+  /** Clouds this environment brings (scene.clouds overrides). */
+  clouds: { cover: number; color: Color } | null = null;
   horizonHeight = 0.55;
   backgroundBlur = 0.55;
   /**
@@ -267,6 +276,7 @@ export class Environment {
     this.sweep = o.sweep;
     this.horizonHeight = o.horizonHeight ?? 0.55;
     this.backgroundBlur = o.backgroundBlur ?? 0.55;
+    this.clouds = o.clouds ? { cover: o.clouds.cover, color: Color.from(o.clouds.color) } : null;
     this.diffuseClamp = 0;
     // HDRI without an explicit sun: extract the dominant light so it casts real shadows.
     const explicitSun = typeof source !== 'string' && source.sunDirection !== undefined;

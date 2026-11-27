@@ -12,7 +12,7 @@ import type { AOOptions } from './renderer/ao.js';
 import type { FrameInfo, Node } from './scene/node.js';
 import { DirectionalLight, PerspectiveCamera, kelvin, type Mesh } from './scene/objects.js';
 import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
-import { Scene, type FogOptions, type GroundOptions } from './scene/scene.js';
+import { Scene, type FogOptions, type GroundOptions, type CloudOptions } from './scene/scene.js';
 
 export interface SunOptions {
   intensity?: number;
@@ -43,6 +43,8 @@ export interface AppOptions extends PostOptions {
   /** true | false | a colour | { y, color, radius, roughness }. */
   ground?: boolean | ColorInput | GroundOptions;
   fog?: FogOptions;
+  /** Clouds in the sky: false for none, or `{ cover, color, speed, direction }`. Outdoor presets bring their own. */
+  clouds?: false | CloudOptions;
   /** A key light with soft shadows, matched to the environment. Default true. */
   sun?: boolean | SunOptions;
   camera?: { position?: Vec3; target?: Vec3; fov?: number };
@@ -103,6 +105,7 @@ export class App {
     if (options.backgroundBlur !== undefined) this.scene.backgroundBlur = options.backgroundBlur;
     if (options.ground !== undefined) this.scene.setGround(options.ground);
     if (options.fog) this.scene.setFog(options.fog);
+    if (options.clouds !== undefined) this.scene.clouds = options.clouds;
 
     this.camera = new PerspectiveCamera(options.camera?.fov ?? 40);
     if (options.camera?.position) this.camera.position = [...options.camera.position];
