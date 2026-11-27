@@ -89,6 +89,19 @@ fn sky(d: vec3f) -> vec3f {
     let hx = b.dir.w;
     let hy = b.color.w;
     let edge = 0.003 + b.extra.x * 0.5 * min(hx, hy);
+    if (b.extra.x >= 0.5) {
+      // A very soft panel is a glow (a horizon band, sky light): an elliptical falloff, no corners.
+      let r = length(vec2f(lx / hx, ly / hy));
+      col += b.color.rgb * (1.0 - smoothstep(1.0 - b.extra.x * 0.9, 1.0 + b.extra.x * 0.6, r));
+      continue;
+    }
+    if (b.extra.y > 0.5 && max(hx, hy) < 0.15) {
+      // A small key light is the sun: a round disc with a soft glow, not a panel.
+      let r = length(vec2f(lx / hx, ly / hy));
+      let soft = 0.15 + b.extra.x;
+      col += b.color.rgb * (1.0 - smoothstep(1.0 - soft, 1.0 + soft, r));
+      continue;
+    }
     let mx = 1.0 - smoothstep(hx - edge, hx + edge, lx);
     let my = 1.0 - smoothstep(hy - edge, hy + edge, ly);
     col += b.color.rgb * mx * my;

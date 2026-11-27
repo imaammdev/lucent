@@ -4,7 +4,7 @@ import { Material, StandardMaterial } from '../material/material.js';
 import { m4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
 import { InstancedMesh, Mesh, type PerspectiveCamera } from '../scene/objects.js';
-import { Light, type AnyLight } from '../scene/lights.js';
+import { DirectionalLight, Light, type AnyLight } from '../scene/lights.js';
 import type { Scene } from '../scene/scene.js';
 import type { Node } from '../scene/node.js';
 import { getDevice } from './device.js';
@@ -339,7 +339,7 @@ export class Renderer {
     blended.sort((a, b) => a.m.renderOrder - b.m.renderOrder || b.d - a.d);
 
     // Depth + normal prepass and GTAO.
-    if (this.ao.enabled || this.post.dof.enabled) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
+    if (this.ao.enabled || this.post.dof.enabled || this.post.sunRays > 0) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
 
     const transparent = scene.background === 'transparent';
     // Glass that transmits needs the finished opaque picture: end the pass there, copy it, and carry on.
@@ -374,6 +374,19 @@ export class Renderer {
     for (const { m } of blended) this.draw(pass, m, false);
     pass.end();
 
+    if (this.post.sunRays > 0 && this.ao.depthTexture) {
+      // Where the sun is on screen, and whether it's in front of the camera.
+      const sunLight = lights.find((l) => l instanceof DirectionalLight) as DirectionalLight | undefined;
+      const dir = sunLight ? sunLight.direction : scene.environment.sunDirection;
+      const far = [viewPos[0] + dir[0] * 1000, viewPos[1] + dir[1] * 1000, viewPos[2] + dir[2] * 1000, 1];
+      const vp = camera.viewProjection, cx = vp[0] * far[0] + vp[4] * far[1] + vp[8] * far[2] + vp[12], cy = vp[1] * far[0] + vp[5] * far[1] + vp[9] * far[2] + vp[13], cw = vp[3] * far[0] + vp[7] * far[1] + vp[11] * far[2] + vp[15];
+      const fwd = v3.normalize([camera.target[0] - viewPos[0], camera.target[1] - viewPos[1], camera.target[2] - viewPos[2]]);
+      const facing = Math.max(0, Math.min(1, (v3.dot(fwd, dir) + 0.1) / 0.5));
+      const col = sunLight ? sunLight.color : scene.environment.sunColor;
+      const m = Math.max(col.r, col.g, col.b, 1e-3);
+      this.post.sun = { uv: cw > 0 ? [cx / cw * 0.5 + 0.5, 0.5 - cy / cw * 0.5] : [0.5, -1], facing: cw > 0 ? facing : 0, color: [col.r / m, col.g / m, col.b / m] };
+      this.post.renderRays(enc, this.ao.depthTexture);
+    }
     if (this.post.dof.enabled && this.ao.depthTexture) {
       this.post.camera = { near: camera.near, far: camera.far };
       this.post.renderDof(enc, this.ao.depthTexture);

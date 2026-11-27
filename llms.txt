@@ -56,6 +56,7 @@ Options (all optional):
 - `clouds`: the outdoor presets bring drifting clouds (daylight: fair-weather puffs; sunset: warm-lit streaks; overcast, rainy, snowy: a cloud deck). `clouds: false` clears the sky; `clouds: { cover: 0..1, color, speed (m/s, default 12), direction (degrees) }` sets your own, e.g. `{ cover: 0.7 }` for a cloudy day or `{ cover: 0.2, speed: 40 }` for fast time-lapse clouds. Change later with `app.scene.clouds = { cover: 0.9 }` (a storm rolling in).
 - `ground`: true | false | a colour (`'#7d9a5a'` grass) | `{ y, color, radius, roughness }`: an endless-looking floor (not a mesh). Its colour is lit and tinted by the environment and fades into the sky with distance. `fog`: `{ density, color }`. Fog tints everything quickly: 0.002–0.005 for distance haze over a big landscape, 0.01+ is thick. Leave it off unless you need depth.
 - `background`: `'environment'` | `'transparent'` | a color. `backgroundBlur`: 0..1.
+- `sunRays`: 0 (default) … 1: light shafts streaming from the sun around objects (trees, buildings, a character against a low sun). They show when the camera looks toward the sun and something partly blocks it; pair with `'sunset'` or `'daylight'`. Change later with `app.renderer.post.sunRays = 0.6`.
 - `ao`: ambient occlusion, default on. `bloom`: `{ strength, radius }` or false. `toneMapping`: `'neutral'` | `'agx'` | `'aces'` | `'none'`. `exposure`, `vignette`, `grain`.
 - `autoplay`: default true. With false, frame 0 is drawn and time only moves via `seek`/`step`.
 
