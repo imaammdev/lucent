@@ -52,6 +52,15 @@ export interface StandardOptions extends MaterialOptions {
   specularIntensity?: MaybeReactive<number>;
   /** Faceted look: normals from screen-space derivatives. */
   flatShading?: boolean;
+  /**
+   * See-through like glass, water or ice, 0..1: what's behind shows through, bent by refraction and tinted by
+   * `color`. Use with `transparent: true` and blending 'glass' (looks.glass sets it all up).
+   */
+  transmission?: MaybeReactive<number>;
+  /** Index of refraction: 1.33 water, 1.45 plastic, 1.5 glass, 2.4 diamond. Default 1.5. */
+  ior?: MaybeReactive<number>;
+  /** How thick the material is, in metres: more thickness bends what's behind further. Default 0.2. */
+  thickness?: MaybeReactive<number>;
 }
 
 /** Base for all materials. */
@@ -128,6 +137,9 @@ export class StandardMaterial extends Material {
   envIntensity = 1;
   specularIntensity = 1;
   flatShading = false;
+  transmission = 0;
+  ior = 1.5;
+  thickness = 0.2;
 
   constructor(o: StandardOptions = {}) {
     super();
@@ -140,6 +152,9 @@ export class StandardMaterial extends Material {
     this.setSlot<number>('clearcoatRoughness', o.clearcoatRoughness, (v) => (this.clearcoatRoughness = v));
     this.setSlot<number>('envIntensity', o.envIntensity, (v) => (this.envIntensity = v));
     this.setSlot<number>('specularIntensity', o.specularIntensity, (v) => (this.specularIntensity = v));
+    this.setSlot<number>('transmission', o.transmission, (v) => (this.transmission = v));
+    this.setSlot<number>('ior', o.ior, (v) => (this.ior = v));
+    this.setSlot<number>('thickness', o.thickness, (v) => (this.thickness = v));
     if (o.normalMap) this.normalMap = o.normalMap;
     if (o.normalScale !== undefined) this.normalScale = o.normalScale;
     if (o.metalRoughnessMap) this.metalRoughnessMap = o.metalRoughnessMap;
@@ -176,13 +191,20 @@ export const looks = {
   /** Wet surfaces in the rain: darker and glossy (a wet road, wet stone). */
   wet: (color: Slot<ColorInput> = '#3c3f42') => standard({ color, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.08 }),
   glow: (color: ColorInput = '#ff2e88', intensity = 6) => unlit({ color: Color.from(color).scale(intensity) }),
-  /** See-through glass with full reflections. `opacity` is how much it hides what's behind: 0.6 reads as clear glass outdoors, 0.8 as tinted. */
   /**
    * An ink outline (draw it as a second mesh with the same geometry): flat colour, pushed out along the normals by
    * `width` metres, showing only its back faces, so it reads as an edge around the shape. Best on smooth shapes.
    */
   outline: (color: ColorInput = '#1b1c22', width = 0.008) => unlit({ color, side: 'back', displacement: float(width) }),
-  glass: (tint: ColorInput = '#0d1218', opacity = 0.6) => standard({ color: tint, roughness: 0.02, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1.6, opacity, transparent: true, blending: 'glass' }),
+  /** Refractive glass with full reflections: `looks.glass()` clear, `looks.glass('#0b0f16', 0.8)` dark tinted (car windows), `looks.glass('#2a6a4a', 0.8)` green bottle, `{ ior, thickness, roughness }` (roughness 0.3 = frosted). */
+  glass: (tint: ColorInput = '#ffffff', opacity = 0.6, o: { ior?: number; thickness?: number; roughness?: number } = {}) => {
+    // Real refractive glass: what's behind shows through, bent and tinted. `tint` gives the hue (dark or light, only
+    // its colour counts) and `opacity` how strongly it's tinted: low = clear, high = deeply coloured glass.
+    // Dark tints also dim what's seen through (tinted car windows); white stays perfectly clear.
+    const c = Color.from(tint), m = Math.max(c.r, c.g, c.b, 1e-4), k = Math.max(0, Math.min(1, opacity)) * 0.75, b = Math.sqrt(m) / m;
+    const color = new Color(1 + (c.r * b - 1) * k, 1 + (c.g * b - 1) * k, 1 + (c.b * b - 1) * k);
+    return standard({ color, roughness: o.roughness ?? 0.02, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, specularIntensity: 1.6, transmission: 1, ior: o.ior ?? 1.5, thickness: o.thickness ?? 0.2, transparent: true, blending: 'glass' });
+  },
 };
 
 export const isMaterialReactive = (v: unknown) => isSignal(v) || typeof v === 'function';

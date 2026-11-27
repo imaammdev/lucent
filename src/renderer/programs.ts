@@ -189,9 +189,37 @@ fn lc_world(v: VIn) -> VOut {
   ${surfaceBlock}
   s.rough = lc_specularAA(clamp(s.rough, 0.0, 1.0), dndx, dndy);
 
+  // Transmission (glass, water, ice): see the opaque scene behind through the refracted ray.
+  let transmission = object.uvRepeat.z;
+  let tint = s.albedo;
+  if (transmission > 0.0) { s.albedo = s.albedo * (1.0 - transmission); }
   var col = lc_shade(s, in.worldPos, V, Ng, in.clip.xy, object.mask.x, object.mask.y > 0u, object.params.x);
+  var alpha = saturate(s.alpha);
+  if (transmission > 0.0) {
+    let ior = max(f32(object.mask.z) / 1000.0, 1.0);
+    let T = refract(-V, s.N, 1.0 / ior);
+    let exitP = in.worldPos + T * object.uvRepeat.w;
+    let clip = frame.viewProj * vec4f(exitP, 1.0);
+    var uv = clip.xy / max(clip.w, 1e-4) * vec2f(0.5, -0.5) + 0.5;
+    uv = clamp(uv, vec2f(0.001), vec2f(0.999));
+    // Rough glass (frosted) blurs what's behind: a small disc of taps scaled by roughness.
+    let spread = s.rough * s.rough * 0.06;
+    var behind = textureSampleLevel(sceneColor, clampSampler, uv, 0.0).rgb;
+    if (spread > 0.001) {
+      for (var i = 0; i < 8; i++) {
+        let a = f32(i) * 0.785398;
+        behind += textureSampleLevel(sceneColor, clampSampler, uv + vec2f(cos(a), sin(a)) * spread * vec2f(frame.resolution.y * frame.resolution.z, 1.0), 0.0).rgb;
+      }
+      behind /= 9.0;
+    }
+    let NoV = max(dot(s.N, V), 1e-4);
+    let f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
+    let F = f0 + (1.0 - f0) * pow(1.0 - NoV, 5.0);
+    col += behind * tint * transmission * (1.0 - F);
+    alpha = max(alpha, transmission);
+  }
   if (object.emissive.w > 0.5) { col = lc_fog(col, in.worldPos); }
-  return vec4f(col, saturate(s.alpha));
+  return vec4f(col, alpha);
 }
 `
     : /* wgsl */ `

@@ -91,6 +91,8 @@ export class Renderer {
   private msaaTex: GPUTexture | null = null;
   private hdrTex: GPUTexture | null = null;
   private depthTex: GPUTexture | null = null;
+  private sceneTex: GPUTexture | null = null;
+  private sizeGeneration = 0;
   private backgroundPipeline: GPURenderPipeline;
   private groundPipeline: GPURenderPipeline;
 
@@ -131,6 +133,7 @@ export class Renderer {
         { binding: 11, visibility: F, texture: {} },
         { binding: 12, visibility: F, texture: {} },
         { binding: 13, visibility: F, sampler: {} },
+        { binding: 15, visibility: F, texture: {} },
       ],
     });
     this.shadowFrameLayout = device.createBindGroupLayout({
@@ -209,8 +212,12 @@ export class Renderer {
     this.depthTex?.destroy();
     this.hdrTex = this.device.createTexture({
       size: [w, h], format: HDR_FORMAT, label: 'lucent hdr',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     });
+    // What glass sees through: a copy of the opaque scene, taken before transparent things are drawn.
+    this.sceneTex?.destroy();
+    this.sceneTex = this.device.createTexture({ size: [w, h], format: HDR_FORMAT, label: 'lucent scene colour', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.sizeGeneration++;
     this.msaaTex = this.samples > 1
       ? this.device.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
       : null;
@@ -220,7 +227,7 @@ export class Renderer {
   }
 
   private ensureFrameBindGroup() {
-    const key = `${this.ibl.generation}|${this.lights.generation}|${this.ao.generation}`;
+    const key = `${this.ibl.generation}|${this.lights.generation}|${this.ao.generation}|${this.sizeGeneration}`;
     if (this.frameBindGroup && key === this.frameKey) return;
     const L = this.lights;
     this.frameBindGroup = this.device.createBindGroup({
@@ -241,6 +248,7 @@ export class Renderer {
         { binding: 11, resource: this.ibl.dfg.createView() },
         { binding: 12, resource: this.ao.view },
         { binding: 13, resource: this.clampSampler },
+        { binding: 15, resource: this.sceneTex!.createView() },
       ],
     });
     this.frameKey = key;
@@ -333,15 +341,18 @@ export class Renderer {
     if (this.ao.enabled || this.post.dof.enabled) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
 
     const transparent = scene.background === 'transparent';
-    const pass = enc.beginRenderPass({
+    // Glass that transmits needs the finished opaque picture: end the pass there, copy it, and carry on.
+    const refracts = blended.some(({ m }) => m.material instanceof StandardMaterial && m.material.transmission > 0);
+    const target = (load: boolean, keep: boolean): GPURenderPassDescriptor => ({
       label: 'lucent main',
       colorAttachments: [{
         view: (this.msaaTex ?? this.hdrTex!).createView(),
         resolveTarget: this.msaaTex ? this.hdrTex!.createView() : undefined,
-        loadOp: 'clear', storeOp: this.msaaTex ? 'discard' : 'store', clearValue: [0, 0, 0, 0],
+        loadOp: load ? 'load' : 'clear', storeOp: this.msaaTex && !keep ? 'discard' : 'store', clearValue: [0, 0, 0, 0],
       }],
-      depthStencilAttachment: { view: this.depthTex!.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+      depthStencilAttachment: { view: this.depthTex!.createView(), depthClearValue: 1, depthLoadOp: load ? 'load' : 'clear', depthStoreOp: keep ? 'store' : 'discard' },
     });
+    let pass = enc.beginRenderPass(target(false, refracts));
     pass.setBindGroup(0, this.frameBindGroup!);
     if (!transparent) {
       pass.setPipeline(this.backgroundPipeline);
@@ -352,6 +363,12 @@ export class Renderer {
       pass.setPipeline(this.groundPipeline);
       pass.setBindGroup(0, this.frameBindGroup!);
       pass.draw(6);
+    }
+    if (refracts) {
+      pass.end();
+      enc.copyTextureToTexture({ texture: this.hdrTex! }, { texture: this.sceneTex! }, [this.width, this.height]);
+      pass = enc.beginRenderPass(target(true, false));
+      pass.setBindGroup(0, this.frameBindGroup!);
     }
     for (const { m } of blended) this.draw(pass, m, false);
     pass.end();
@@ -511,8 +528,8 @@ export class Renderer {
       o.fill(0, 24, 32);
     }
     const rep = mat.map?.options.repeat ?? [1, 1];
-    o.set([rep[0], rep[1], 0, 0], 32);
-    ou.set([m.lightMask >>> 0, m.receiveShadow ? 1 : 0, 0, 0], 36);
+    o.set([rep[0], rep[1], std ? std.transmission : 0, std ? std.thickness : 0], 32);
+    ou.set([m.lightMask >>> 0, m.receiveShadow ? 1 : 0, std ? Math.round(std.ior * 1000) : 1500, 0], 36);
     const program = getProgram(mat);
     program.uniforms.forEach((un, i) => o.set(un.read(), 40 + i * 4));
     this.device.queue.writeBuffer(gpu.buffer, 0, this.objectData);

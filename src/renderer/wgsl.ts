@@ -41,8 +41,8 @@ struct Object {
   emissive: vec4f,   // w: fog on
   pbr: vec4f,        // roughness, metalness, clearcoat, clearcoat roughness
   params: vec4f,     // env intensity, normal scale, ao from orm, specular intensity
-  uvRepeat: vec4f,
-  mask: vec4u,       // light mask, receive shadow, -, -
+  uvRepeat: vec4f,   // xy: texture repeat; z: transmission, w: thickness
+  mask: vec4u,       // light mask, receive shadow, ior × 1000, -
   custom: array<vec4f, 8>,
 }
 struct Instance { model: mat4x4f, color: vec4f }
@@ -63,6 +63,7 @@ export const FRAME_BINDINGS = /* wgsl */ `
 @group(0) @binding(11) var dfgLut: texture_2d<f32>;
 @group(0) @binding(12) var aoTex: texture_2d<f32>;
 @group(0) @binding(13) var clampSampler: sampler;
+@group(0) @binding(15) var sceneColor: texture_2d<f32>;
 `;
 
 export const SHADOW_PASS_BINDINGS = /* wgsl */ `
