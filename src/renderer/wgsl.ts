@@ -20,7 +20,7 @@ struct Frame {
   clusterDims: vec4u,  // x, y, z, max lights per cluster
   counts: vec4u,       // directional lights, total lights, ao on, -
   cascades: vec4f,     // cascade far distances (view depth)
-  aoParams: vec4f,     // ao intensity, floor-to-sky sweep height (dir.y), -, -
+  aoParams: vec4f,     // ao intensity, floor-to-sky sweep height (dir.y), ground wetness, fog height (0 = uniform)
   clouds: vec4f,       // cover, wind x, wind z (m/s), -
   cloudColor: vec4f,   // rgb, -
 }
@@ -66,6 +66,7 @@ export const FRAME_BINDINGS = /* wgsl */ `
 @group(0) @binding(12) var aoTex: texture_2d<f32>;
 @group(0) @binding(13) var clampSampler: sampler;
 @group(0) @binding(15) var sceneColor: texture_2d<f32>;
+@group(0) @binding(16) var sceneDepth: texture_depth_2d;
 `;
 
 export const SHADOW_PASS_BINDINGS = /* wgsl */ `
@@ -163,18 +164,59 @@ fn lc_background(dir: vec3f) -> vec3f {
   var sky = lc_envRadiance(dir, frame.bgParams.x) * frame.bgParams.y * frame.env.x;
   let cl = lc_clouds(dir);
   sky = mix(sky, cl.rgb * frame.bgParams.y, cl.a);
+  // Height fog veils the sky near the horizon (looking up, you see out of it).
+  if (frame.fog.w > 0.0 && frame.aoParams.w > 0.0) {
+    let h = frame.aoParams.w;
+    let y0 = max(frame.cameraPos.y - frame.bgParams.z, 0.0);
+    let od = frame.fog.w * exp(-y0 / h) * h / max(dir.y, 0.02);
+    sky = mix(lc_fogColor(dir), sky, exp(-od));
+  }
   if (frame.bgParams.w <= 0.0) { return sky; }
   // With a floor, the backdrop blends from floor color into the sky: a tall studio sweep, or a near-flat
   // horizon outdoors (the environment's sweep height, in dir.y).
   let sweep = max(frame.aoParams.y, 0.01);
   let t = smoothstep(-0.08 * sweep, sweep, dir.y);
-  return mix(lc_groundLit(), sky, t * t * (3.0 - 2.0 * t));
+  var floorCol = lc_groundLit();
+  // The far floor is under the same fog as everything else: fog it where the view ray meets it.
+  if (frame.fog.w > 0.0 && dir.y < -0.001) {
+    let dist = min(max(frame.cameraPos.y - frame.bgParams.z, 0.05) / -dir.y, 2000.0);
+    floorCol = mix(lc_fogColor(dir), floorCol, lc_fogTransmit(frame.cameraPos.xyz + dir * dist, dist));
+  } else if (frame.fog.w > 0.0) {
+    floorCol = lc_fogColor(dir);
+  }
+  return mix(floorCol, sky, t * t * (3.0 - 2.0 * t));
+}
+
+/** Fog colour, brighter where you look toward the sun (light scattering in the haze). */
+fn lc_fogColor(dir: vec3f) -> vec3f {
+  var c = frame.fog.rgb;
+  if (frame.counts.x > 0u) {
+    let l = lights[0];
+    let m = max(max(l.color.r, l.color.g), max(l.color.b, 1e-3));
+    c += (l.color / m) * pow(max(dot(dir, l.direction), 0.0), 10.0) * 0.6 * dot(frame.fog.rgb, vec3f(0.33));
+  }
+  return c;
+}
+
+/** How much of the light along a view ray of length d, from the camera to P, survives the fog. */
+fn lc_fogTransmit(P: vec3f, d: f32) -> f32 {
+  let h = frame.aoParams.w;
+  if (h <= 0.0) { return exp(-d * frame.fog.w); }
+  // Height fog: density falls off as exp(-(y - ground) / h); integrate it exactly along the ray.
+  let g = frame.bgParams.z;
+  let y0 = frame.cameraPos.y - g;
+  let y1 = P.y - g;
+  var od: f32;
+  if (abs(y1 - y0) < 1e-3) { od = frame.fog.w * exp(-y0 / h) * d; }
+  else { od = frame.fog.w * d * h * (exp(-y0 / h) - exp(-y1 / h)) / (y1 - y0); }
+  return exp(-max(od, 0.0));
 }
 
 fn lc_fog(col: vec3f, P: vec3f) -> vec3f {
   if (frame.fog.w <= 0.0) { return col; }
   let d = distance(P, frame.cameraPos.xyz);
-  return mix(frame.fog.rgb, col, exp(-d * frame.fog.w));
+  let dir = (P - frame.cameraPos.xyz) / max(d, 1e-4);
+  return mix(lc_fogColor(dir), col, lc_fogTransmit(P, d));
 }
 `;
 
@@ -624,7 +666,60 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
     let ratio = dot(lit, vec3f(0.333)) / max(dot(open, vec3f(0.333)), 1e-4);
     return vec4f(0.0, 0.0, 0.0, saturate(1.0 - ratio) * (1.0 - fade) * 0.75);
   }
+  // Wet ground: darker where damp, with puddles that mirror the scene (traced through the depth buffer) and sky.
+  let wet = frame.aoParams.z;
+  var puddle = 0.0;
+  if (wet > 0.0) {
+    let n = lc_cloudFbm(P.xz * 0.45 + vec2f(3.1, 7.7));
+    puddle = smoothstep(0.66 - wet * 0.18, 0.7 - wet * 0.16, n) * smoothstep(0.0, 0.3, wet);
+    s.albedo = s.albedo * mix(1.0, 0.55, wet);
+    s.rough = mix(s.rough, 0.35, wet * 0.6);
+  }
   var col = lc_shade(s, P, V, N, in.clip.xy, 0xffffffffu, true, 1.0);
+  if (puddle > 0.001) {
+    // A faint moving ripple, as from rain, so the mirror reads as water.
+    let rt = frame.cameraPos.w;
+    let rip = vec2f(lc_cloudNoise(P.xz * 9.0 + vec2f(rt * 1.7, 0.0)), lc_cloudNoise(P.xz * 9.0 + vec2f(0.0, rt * 1.3) + 11.0)) - 0.5;
+    let Nw = normalize(vec3f(rip.x * 0.035 * wet, 1.0, rip.y * 0.035 * wet));
+    let R = reflect(-V, Nw);
+    var refl = lc_background(R);
+    let size = vec2f(textureDimensions(sceneDepth));
+    var t = 0.06;
+    for (var i = 0; i < 48; i++) {
+      let Q = P + R * t;
+      let c = frame.viewProj * vec4f(Q, 1.0);
+      if (c.w <= 0.0) { break; }
+      let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5;
+      if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { break; }
+      let px = clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1);
+      let dz = textureLoad(sceneDepth, px, 0);
+      let vp = frame.invProj * vec4f(0.0, 0.0, dz, 1.0);
+      let sceneZ = -vp.z / vp.w;
+      if (dz < 0.99999 && c.w > sceneZ + 0.01 && c.w - sceneZ < max(0.25, t * 0.12)) {
+        // Narrow down where the ray crossed the surface, between the last step and this one.
+        var lo = t / 1.13;
+        var hi = t;
+        var huv = uv;
+        for (var k = 0; k < 6; k++) {
+          let mid = (lo + hi) * 0.5;
+          let cm = frame.viewProj * vec4f(P + R * mid, 1.0);
+          let um = cm.xy / cm.w * vec2f(0.5, -0.5) + 0.5;
+          let pm = clamp(vec2i(um * size), vec2i(0), vec2i(size) - 1);
+          let dm = textureLoad(sceneDepth, pm, 0);
+          let vm = frame.invProj * vec4f(0.0, 0.0, dm, 1.0);
+          if (cm.w > -vm.z / vm.w) { hi = mid; huv = um; } else { lo = mid; }
+        }
+        // Fade at the screen edges, where the ray leaves what the camera saw.
+        let edge = min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y));
+        refl = mix(refl, textureSampleLevel(sceneColor, clampSampler, huv, 0.0).rgb, smoothstep(0.0, 0.06, edge));
+        break;
+      }
+      t *= 1.13;
+    }
+    let NoV = max(dot(N, V), 1e-4);
+    let F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+    col = mix(col, refl, puddle * (0.35 + 0.65 * F));
+  }
   col = lc_fog(col, P);
   return vec4f(mix(col, lc_background(-V), fade), 1.0);
 }

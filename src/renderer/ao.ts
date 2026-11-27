@@ -203,7 +203,7 @@ export class AmbientOcclusion {
     for (const t of [this.normal, this.depth, this.half, this.result]) t?.destroy();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
     this.normal = this.device.createTexture({ size: [w, h], format: 'rgba16float', usage, label: 'lucent normals' });
-    this.depth = this.device.createTexture({ size: [w, h], format: 'depth32float', usage, label: 'lucent prepass depth' });
+    this.depth = this.device.createTexture({ size: [w, h], format: 'depth32float', usage: usage | GPUTextureUsage.COPY_SRC, label: 'lucent prepass depth' });
     this.half = this.device.createTexture({ size: [Math.max(1, w >> 1), Math.max(1, h >> 1)], format: 'r16float', usage });
     this.result = this.device.createTexture({ size: [w, h], format: 'r16float', usage, label: 'lucent ao' });
     this.gtaoBG = null;

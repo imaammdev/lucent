@@ -21,12 +21,16 @@ export interface GroundOptions {
   /** Radius where the floor has faded into the background. */
   radius?: number;
   roughness?: number;
+  /** Wet ground, 0..1: darker damp ground with puddles that mirror the scene and sky. The 'rainy' preset sets 0.7. */
+  wet?: number;
 }
 
 export interface FogOptions {
   color?: ColorInput;
   /** Exponential density. 0.05 is light haze. */
   density: number;
+  /** Height fog: the fog thins out above the ground over this many metres (mist in a valley, low morning fog). Default: the same everywhere. */
+  height?: number;
 }
 
 /** The root of everything drawn, plus the look of the world around it. */
@@ -44,8 +48,9 @@ export class Scene extends Node {
     color: null,
     radius: 9,
     roughness: 0.85,
+    wet: -1,
   };
-  fog: { color: Color | null; density: number } = { color: null, density: 0 };
+  fog: { color: Color | null; density: number; height: number } = { color: null, density: 0, height: 0 };
   /** Clouds: null = the environment's own; false = none; or your own cover (0..1), colour, drift speed (m/s) and direction (degrees). */
   clouds: CloudOptions | false | null = null;
 
@@ -73,11 +78,12 @@ export class Scene extends Node {
     if (g.y !== undefined) this.ground.y = g.y;
     if (g.radius !== undefined) this.ground.radius = g.radius;
     if (g.roughness !== undefined) this.ground.roughness = g.roughness;
+    if (g.wet !== undefined) this.ground.wet = g.wet;
     if (g.color !== undefined) this.ground.color = Color.from(g.color);
   }
 
   setFog(f: FogOptions | null) {
-    if (!f) this.fog = { color: null, density: 0 };
-    else this.fog = { color: f.color ? Color.from(f.color) : null, density: f.density };
+    if (!f) this.fog = { color: null, density: 0, height: 0 };
+    else this.fog = { color: f.color ? Color.from(f.color) : null, density: f.density, height: f.height ?? 0 };
   }
 }

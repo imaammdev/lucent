@@ -60,6 +60,8 @@ export interface EnvironmentOptions {
   sweep: number;
   /** Clouds in the sky: share of sky covered 0..1 and their colour. Default none. */
   clouds?: { cover: number; color: ColorInput };
+  /** How wet the built-in ground is, 0..1 (puddles). Default 0. */
+  wet?: number;
 }
 
 export type EnvironmentPreset = 'studio' | 'daylight' | 'sunset' | 'neon' | 'overcast' | 'rainy' | 'snowy' | 'midnight';
@@ -172,6 +174,7 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     ground: '#55595a',
     sweep: 0.035,
     clouds: { cover: 0.97, color: '#8a9098' },
+    wet: 0.7,
     backgroundBlur: 0.05,
   },
   snowy: {
@@ -230,6 +233,8 @@ export class Environment {
   sunAngle = 3;
   ground = new Color();
   sweep = 0.6;
+  /** How wet the ground is in this environment (scene ground.wet overrides). */
+  wet = 0;
   /** Clouds this environment brings (scene.clouds overrides). */
   clouds: { cover: number; color: Color } | null = null;
   horizonHeight = 0.55;
@@ -276,6 +281,7 @@ export class Environment {
     this.sweep = o.sweep;
     this.horizonHeight = o.horizonHeight ?? 0.55;
     this.backgroundBlur = o.backgroundBlur ?? 0.55;
+    this.wet = o.wet ?? 0;
     this.clouds = o.clouds ? { cover: o.clouds.cover, color: Color.from(o.clouds.color) } : null;
     this.diffuseClamp = 0;
     // HDRI without an explicit sun: extract the dominant light so it casts real shadows.

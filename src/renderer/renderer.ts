@@ -93,6 +93,7 @@ export class Renderer {
   private hdrTex: GPUTexture | null = null;
   private depthTex: GPUTexture | null = null;
   private sceneTex: GPUTexture | null = null;
+  private sceneDepthTex: GPUTexture | null = null;
   private sizeGeneration = 0;
   private backgroundPipeline: GPURenderPipeline;
   private groundPipeline: GPURenderPipeline;
@@ -135,6 +136,7 @@ export class Renderer {
         { binding: 12, visibility: F, texture: {} },
         { binding: 13, visibility: F, sampler: {} },
         { binding: 15, visibility: F, texture: {} },
+        { binding: 16, visibility: F, texture: { sampleType: 'depth' } },
       ],
     });
     this.shadowFrameLayout = device.createBindGroupLayout({
@@ -218,6 +220,8 @@ export class Renderer {
     // What glass sees through: a copy of the opaque scene, taken before transparent things are drawn.
     this.sceneTex?.destroy();
     this.sceneTex = this.device.createTexture({ size: [w, h], format: HDR_FORMAT, label: 'lucent scene colour', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.sceneDepthTex?.destroy();
+    this.sceneDepthTex = this.device.createTexture({ size: [w, h], format: 'depth32float', label: 'lucent scene depth', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     this.sizeGeneration++;
     this.msaaTex = this.samples > 1
       ? this.device.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
@@ -250,6 +254,7 @@ export class Renderer {
         { binding: 12, resource: this.ao.view },
         { binding: 13, resource: this.clampSampler },
         { binding: 15, resource: this.sceneTex!.createView() },
+        { binding: 16, resource: this.sceneDepthTex!.createView() },
       ],
     });
     this.frameKey = key;
@@ -339,11 +344,15 @@ export class Renderer {
     blended.sort((a, b) => a.m.renderOrder - b.m.renderOrder || b.d - a.d);
 
     // Depth + normal prepass and GTAO.
-    if (this.ao.enabled || this.post.dof.enabled || this.post.sunRays > 0) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
+    const wetGround = scene.ground.enabled && (scene.ground.wet >= 0 ? scene.ground.wet : scene.environment.wet) > 0;
+    if (this.ao.enabled || this.post.dof.enabled || this.post.sunRays > 0 || wetGround) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
+    // Wet ground traces reflections through depth: give it a copy it can read while the main pass draws.
+    if (wetGround && this.ao.depthTexture) enc.copyTextureToTexture({ texture: this.ao.depthTexture }, { texture: this.sceneDepthTex! }, [this.width, this.height]);
 
     const transparent = scene.background === 'transparent';
     // Glass that transmits needs the finished opaque picture: end the pass there, copy it, and carry on.
-    const refracts = blended.some(({ m }) => m.material instanceof StandardMaterial && m.material.transmission > 0);
+    // Wet ground mirrors the scene, so it's drawn after the copy too.
+    const refracts = wetGround || blended.some(({ m }) => m.material instanceof StandardMaterial && m.material.transmission > 0);
     const target = (load: boolean, keep: boolean): GPURenderPassDescriptor => ({
       label: 'lucent main',
       colorAttachments: [{
@@ -360,7 +369,7 @@ export class Renderer {
       pass.draw(3);
     }
     for (const m of opaque) this.draw(pass, m, false);
-    if (scene.ground.enabled) {
+    if (scene.ground.enabled && !wetGround) {
       pass.setPipeline(this.groundPipeline);
       pass.setBindGroup(0, this.frameBindGroup!);
       pass.draw(6);
@@ -370,6 +379,10 @@ export class Renderer {
       enc.copyTextureToTexture({ texture: this.hdrTex! }, { texture: this.sceneTex! }, [this.width, this.height]);
       pass = enc.beginRenderPass(target(true, false));
       pass.setBindGroup(0, this.frameBindGroup!);
+      if (wetGround) {
+        pass.setPipeline(this.groundPipeline);
+        pass.draw(6);
+      }
     }
     for (const { m } of blended) this.draw(pass, m, false);
     pass.end();
@@ -453,7 +466,8 @@ export class Renderer {
     u.set([CLUSTER.x, CLUSTER.y, CLUSTER.z, CLUSTER.max], 112);
     u.set([this.lights.dirCount, this.lights.total, this.ao.enabled ? 1 : 0, 0], 116);
     f.set(this.lights.cascades, 120);
-    f.set([this.ao.intensity, env.sweep, 0, 0], 124);
+    const wet = g.enabled ? (g.wet >= 0 ? g.wet : env.wet) : 0;
+    f.set([this.ao.intensity, env.sweep, wet, scene.fog.height], 124);
     // Clouds: the scene's own, or the environment's; drifting with time.
     const sc = scene.clouds, ec = env.clouds;
     const cover = sc === false ? 0 : sc?.cover ?? ec?.cover ?? 0;
