@@ -187,7 +187,11 @@ try {
             meshes++;
             // The mesh's box from its vertices, with all 8 corners moved into world space.
             const p = n.geometry.positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-            for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+            if (n.count !== undefined && n.boundingSphere) {
+              // Instanced: the box around all the copies, not the one shape at the origin.
+              const bs = n.boundingSphere;
+              for (let k = 0; k < 3; k++) { lo[k] = bs.center[k] - bs.radius; hi[k] = bs.center[k] + bs.radius; }
+            } else for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
             const w = n.worldMatrix;
             for (let c = 0; c < 8; c++) {
               const q = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]];
@@ -247,7 +251,7 @@ try {
           let visible = 0, coverage = 0;
           app.scene.traverse((n) => {
             if (!n.geometry || !n.visible) return;
-            const s = n.geometry.boundingSphere, w = n.worldMatrix;
+            const s = (n.count !== undefined && n.boundingSphere) || n.geometry.boundingSphere, w = n.worldMatrix;   // instanced: all copies
             const c = [0, 1, 2].map((k) => w[k] * s.center[0] + w[4 + k] * s.center[1] + w[8 + k] * s.center[2] + w[12 + k]);
             const r = Math.hypot(w[0], w[1], w[2]) * s.radius;
             const x = v[0] * c[0] + v[4] * c[1] + v[8] * c[2] + v[12], y = v[1] * c[0] + v[5] * c[1] + v[9] * c[2] + v[13];
@@ -268,7 +272,7 @@ try {
           continue;
         }
         if (!Number.isFinite(info.coverage)) { report.errors.push(`At ${t}s some object has an invalid position, rotation or scale (NaN).`); continue; }
-        if (report.scene_info.meshes && !info.meshesInView) report.errors.push(`Nothing is in view at ${t}s: the camera at ${JSON.stringify(report.scene_info.camera.position)} looking at ${JSON.stringify(report.scene_info.camera.target)} sees none of the meshes (they span ${JSON.stringify(report.scene_info.bounds)}).`);
+        if (report.scene_info.meshes && !info.meshesInView) report.errors.push(`Nothing is in view at ${t}s: the camera at ${JSON.stringify(cam.position.map((v) => +v.toFixed(2)))} looking at ${JSON.stringify(cam.target.map((v) => +v.toFixed(2)))} sees none of the meshes (they span ${JSON.stringify(report.scene_info.bounds)}).`);
         else if (info.meshesInView && info.coverage < 0.004) report.warnings.push(`At ${t}s the objects in view are tiny (about ${(info.coverage * 100).toFixed(2)}% of the frame). Move the camera closer or make them bigger.`);
         else if (stats.brightness < 0.03) report.warnings.push(`Frame at ${t}s is almost black. Check lights, the environment, or that objects are in view.`);
         else if (stats.brightness > 0.97) report.warnings.push(`Frame at ${t}s is almost white: overexposed or the camera is inside something.`);
