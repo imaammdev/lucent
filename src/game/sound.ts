@@ -7,8 +7,8 @@ import type { Node } from '../scene/node.js';
 import type { Vec3 } from '../math/vec3.js';
 
 /** Sounds made in code, so a game has audio without any files. */
-export type SynthName = 'coin' | 'jump' | 'pop' | 'hit' | 'thud' | 'laser' | 'explosion' | 'click' | 'step' | 'powerup' | 'hurt' | 'engine' | 'wind';
-export const SYNTHS: SynthName[] = ['coin', 'jump', 'pop', 'hit', 'thud', 'laser', 'explosion', 'click', 'step', 'powerup', 'hurt', 'engine', 'wind'];
+export type SynthName = 'coin' | 'jump' | 'pop' | 'hit' | 'thud' | 'laser' | 'explosion' | 'click' | 'step' | 'powerup' | 'hurt' | 'thunder' | 'engine' | 'wind' | 'rain';
+export const SYNTHS: SynthName[] = ['coin', 'jump', 'pop', 'hit', 'thud', 'laser', 'explosion', 'click', 'step', 'powerup', 'hurt', 'thunder', 'engine', 'wind', 'rain'];
 
 /** Deterministic noise, so the same sound is generated every time. */
 function noise(seed = 1) {
@@ -100,6 +100,54 @@ export function synth(name: SynthName, sampleRate = 44100): Float32Array {
       const n = out.length, raw = new Float32Array(n);
       for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) raw[i] = low(rnd(), 500); // second pass settles the filter
       for (let i = 0; i < n; i++) { const fade = Math.min(1, i / 2000, (n - i) / 2000); out[i] = raw[i] * 2.5 * (0.7 + 0.3 * Math.sin((2 * Math.PI * 2 * i) / n)) * fade + raw[(i + n / 2) % n] * 2.5 * (1 - fade) * 0.7; }
+      break;
+    }
+    case 'rain': {
+      // Steady rain: a soft band of hiss, thousands of tiny droplet ticks, and the odd heavier splat.
+      // Four seconds, made one quarter-second longer and cross-faded end into start, so it loops seamlessly.
+      const n = len(4), F = len(0.25), m = n + F, raw = new Float32Array(m);
+      let l1 = 0, h1 = 0;
+      const lp = (x: number, c: number, st: number) => st + (1 - Math.exp((-2 * Math.PI * c) / sampleRate)) * (x - st);
+      for (let i = 0; i < m; i++) {
+        const w = rnd();
+        l1 = lp(w, 6500, l1);           // take the harsh top off
+        h1 = lp(l1, 500, h1);           // and the rumble out: a band from ~500 Hz to ~6.5 kHz
+        raw[i] = (l1 - h1) * 0.55;
+      }
+      // Droplets: short bright ticks at random times and strengths.
+      const drop = (at: number, gain: number, decay: number, tone: number) => {
+        const dlen = Math.min(m - at, Math.round(decay * 6 * sampleRate));
+        let st = 0;
+        for (let k = 0; k < dlen; k++) {
+          const e = Math.exp(-k / (decay * sampleRate));
+          const x = rnd() * e;
+          st = lp(x, tone, st);
+          raw[at + k] += (x - st) * gain;
+        }
+      };
+      const ticks = Math.round(4.25 * 140);
+      for (let k = 0; k < ticks; k++) drop(Math.floor(((rnd() + 1) / 2) * m), 0.25 + 0.55 * Math.abs(rnd()), 0.0025 + 0.002 * Math.abs(rnd()), 1800 + 1500 * Math.abs(rnd()));
+      for (let k = 0; k < 14; k++) drop(Math.floor(((rnd() + 1) / 2) * m), 0.6 + 0.4 * Math.abs(rnd()), 0.012, 700);
+      out = new Float32Array(n);
+      for (let i = 0; i < n; i++) out[i] = i < F ? raw[i] * (i / F) + raw[n + i] * (1 - i / F) : raw[i];
+      break;
+    }
+    case 'thunder': {
+      // A sharp crack, then a long low rumble that rolls and fades.
+      out = new Float32Array(len(4.5));
+      let a = 0, b = 0, c = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / sampleRate, w = rnd();
+        a += (1 - Math.exp((-2 * Math.PI * 320) / sampleRate)) * (w - a);
+        b += (1 - Math.exp((-2 * Math.PI * 140) / sampleRate)) * (a - b);
+        c += (1 - Math.exp((-2 * Math.PI * 1800) / sampleRate)) * (w - c);
+        // Rumble in the 60–300 Hz range (heard even on small speakers), rolling in bursts as it echoes.
+        const roll = 0.55 + 0.45 * Math.abs(Math.sin(t * 5.1) * Math.sin(t * 1.7 + 1));
+        const rumble = (a * 0.6 + b * 2.2) * 3.2 * Math.min(1, t / 0.08) * Math.exp(-t / 1.5) * roll;
+        // The crack: a bright tearing burst for the first fifth of a second.
+        const crack = (w * 0.5 + c * 0.8) * Math.exp(-t / 0.09) * (t < 0.25 ? 1 : 0.2);
+        out[i] = rumble + crack;
+      }
       break;
     }
     default:
@@ -448,7 +496,7 @@ export class Sound {
  * const engine = audio.loop('engine', { at: car, pitch: () => 0.6 + speed / 25 })
  * await audio.load('music', '/music.mp3'); audio.loop('music', { volume: 0.4 })
  * ```
- * Built in: coin, jump, pop, hit, thud, laser, explosion, click, step, powerup, hurt, and loops engine and wind.
+ * Built in: coin, jump, pop, hit, thud, laser, explosion, click, step, powerup, hurt, thunder, and loops engine, wind and rain.
  */
 export function sound(app: App): Sound {
   return new Sound(app);

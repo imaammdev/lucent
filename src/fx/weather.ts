@@ -8,6 +8,7 @@ import { quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 import { read, type MaybeReactive } from '../reactive.js';
 import { InstancedMesh } from '../scene/objects.js';
+import type { Sound } from '../game/sound.js';
 
 export interface WeatherOptions {
   /** 'rain' (default) or 'snow'. */
@@ -24,6 +25,8 @@ export interface WeatherOptions {
   splashes?: boolean;
   /** Colour of the drops or flakes. */
   color?: string;
+  /** Play the sound of it on this `sound(app)`: rain patters (louder as amount grows); snow is silent. */
+  sound?: Sound;
 }
 
 export interface Weather {
@@ -102,9 +105,12 @@ export function weather(app: App, options: WeatherOptions = {}): Weather {
   app.add(drops);
   if (splash) app.add(splash);
   const off = app.onFrame(({ time }) => update(time));
+  // The sound of the rain, following how heavy it is.
+  const loop = rain && options.sound ? options.sound.loop('rain', { volume: () => 0.25 + 0.75 * Math.max(0, Math.min(1, read(options.amount ?? 0.6))) }) : null;
   return {
     stop() {
       off();
+      loop?.stop();
       app.remove(drops);
       if (splash) app.remove(splash);
     },

@@ -513,9 +513,9 @@ Sound: built-in effects made in code (no files needed), your own files, and 3D s
 ```ts
 import { sound } from 'lucent3d'
 const audio = sound(app)                               // starts on the player's first click or key press (browser rule)
-audio.play('coin')                                     // coin, jump, pop, hit, thud, laser, explosion, click, step, powerup, hurt
+audio.play('coin')                                     // coin, jump, pop, hit, thud, laser, explosion, click, step, powerup, hurt, thunder
 audio.play('hit', { at: ball, volume: impact / 6 })   // 3D: quieter far away, panned as the camera turns; pitch varies a little each time
-const engine = audio.loop('engine', { at: car, pitch: () => 0.6 + speed / 25, volume: 0.5 })   // loops: engine, wind, or a loaded file
+const engine = audio.loop('engine', { at: car, pitch: () => 0.6 + speed / 25, volume: 0.5 })   // loops: engine, wind, rain, or a loaded file
 await audio.load('music', '/music.mp3'); audio.loop('music', { volume: 0.3 })
 engine.stop(); audio.volume = 0.5; audio.muted = true
 ```
@@ -527,7 +527,8 @@ engine.stop(); audio.volume = 0.5; audio.muted = true
 
 ```ts
 const app = await createApp('#app', { environment: 'rainy' })        // or 'snowy'
-weather(app, { kind: 'rain', amount: 0.8, wind: [2, 0] })             // streaks slant with the wind, splashes on the ground
+weather(app, { kind: 'rain', amount: 0.8, wind: [2, 0], sound: audio })   // + the sound of rain on a sound(app); louder as amount grows
+audio.at(6, 'thunder')                                                  // a crack and rolling rumble
 weather(app, { kind: 'snow', amount: () => tween(app.time, 0, 1, { duration: 6 })() })   // snow starting to fall
 ```
 - It fills a box around the camera (`area`, default 30 m) and follows it, so it works with any camera move. Every drop and flake is a function of time, so videos render the same every time. `amount` 0..1 (number, signal or getter: let a storm build up or stop), `wind` `[x, z]` m/s, `ground` height for splashes, `splashes: false` to turn them off. `stop()` removes it.
