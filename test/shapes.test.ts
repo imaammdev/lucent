@@ -259,3 +259,17 @@ describe('buildings and morph', () => {
     expect(() => morph([sphere(1), box(1, 1, 1)])).toThrow(/vertices/);
   });
 });
+
+describe('building openings and texture coordinates', () => {
+  it('a window up in the gable is allowed, one through the roof line is not', () => {
+    expect(() => wall({ width: 6, height: 2.8, pitch: 35, openings: [{ x: 0, y: 3.2, width: 0.8, height: 0.8 }] })).not.toThrow();
+    expect(() => wall({ width: 6, height: 2.8, pitch: 35, openings: [{ x: 2, y: 3.2, width: 0.8, height: 0.8 }] })).toThrow(/gable/);
+  });
+  it('extrude texture coordinates are in metres', () => {
+    const g = roof({ width: 6, length: 9, pitch: 30, overhang: 0.3 });
+    let uMax = 0, vMax = 0;
+    for (let i = 0; i < g.uvs.length; i += 2) { uMax = Math.max(uMax, Math.abs(g.uvs[i])); vMax = Math.max(vMax, Math.abs(g.uvs[i + 1])); }
+    expect(uMax).toBeGreaterThan(4.7);          // u along the ridge: half of 9.6 m
+    expect(vMax).toBeGreaterThan(2 * 3.3 / Math.cos(Math.PI / 6)); // v across the slopes, both of them
+  });
+});

@@ -123,38 +123,50 @@ export function extrude(outline: readonly Pt[], options: ExtrudeOptions = {}): G
     rings.push({ z: -depth / 2 + bevel * (1 - Math.cos(a)), inset: bevel * (1 - Math.sin(a)) });
   }
 
-  const pos: number[] = [], idx: number[] = [];
+  // Texture coordinates are in metres: on the sides, u runs along the outline and v along z (the depth);
+  // on the caps, u = x and v = y. Set a texture's `repeat` for its size, e.g. repeat [2, 2] → one tile per 0.5 m.
+  const pos: number[] = [], idx: number[] = [], uv: number[] = [], seams: [number, number, number][] = [];
   for (const loop of loops) {
     // Split sharp corners so walls shade crisply there; each split point keeps its plain point's inset.
     const { pts: cp, breakBefore } = creaseOutline(loop, options.crease ?? 40);
     const dirs = insetDirs(loop), plainOf: number[] = [];
     for (let i = 0, j = 0; i < cp.length; i++) { if (i > 0 && !breakBefore[i]) j++; plainOf.push(j); }
-    const m = cp.length, base = pos.length / 3;
-    for (const r of rings) for (let j = 0; j < m; j++) {
-      const d = dirs[plainOf[j]];
-      pos.push(cp[j][0] + d[0] * r.inset, cp[j][1] + d[1] * r.inset, r.z);
-    }
+    // One extra column closes the loop, so the texture can run all the way round without a jump.
+    const m = cp.length, cols = m + 1, base = pos.length / 3, dist = [0];
+    for (let j = 1; j <= m; j++) dist.push(dist[j - 1] + Math.hypot(cp[j % m][0] - cp[j - 1][0], cp[j % m][1] - cp[j - 1][1]));
+    rings.forEach((r) => {
+      for (let j = 0; j <= m; j++) {
+        const d = dirs[plainOf[j % m]];
+        pos.push(cp[j % m][0] + d[0] * r.inset, cp[j % m][1] + d[1] * r.inset, r.z);
+        uv.push(dist[j], r.z);
+      }
+    });
     for (let i = 0; i < rings.length - 1; i++) {
       for (let j = 0; j < m; j++) {
-        const jn = (j + 1) % m;
-        if (breakBefore[jn]) continue; // zero-length edge between the twins of a crease
-        const a = base + i * m + j, b = base + i * m + jn, c = a + m, d = b + m;
+        if (breakBefore[(j + 1) % m]) continue; // zero-length edge between the twins of a crease
+        const a = base + i * cols + j, b = a + 1, c = a + cols, d = b + cols;
         idx.push(a, c, b, b, c, d);
       }
     }
+    if (!breakBefore[0]) for (let i = 0; i < rings.length; i++) seams.push([base + i * cols, base + i * cols + m, 0]);
   }
   const nrm = Array.from(computeNormals(new Float32Array(pos), idx));
+  // Where the loop closes on a smooth point, share the normal across the two copies of that column.
+  for (const [a, b] of seams) {
+    const x = nrm[a * 3] + nrm[b * 3], y = nrm[a * 3 + 1] + nrm[b * 3 + 1], z = nrm[a * 3 + 2] + nrm[b * 3 + 2], l = Math.hypot(x, y, z) || 1;
+    for (const v of [a, b]) { nrm[v * 3] = x / l; nrm[v * 3 + 1] = y / l; nrm[v * 3 + 2] = z / l; }
+  }
 
   // Flat caps, inset by the bevel, with the holes bridged in.
   const cap = bridgeHoles(inset(outer, bevel), holes.map((h) => inset(h, bevel)));
   const tris = triangulate(cap);
   for (const facing of [1, -1] as const) {
     const base = pos.length / 3, z = (facing * depth) / 2;
-    for (const p of cap) { pos.push(p[0], p[1], z); nrm.push(0, 0, facing); }
+    for (const p of cap) { pos.push(p[0], p[1], z); nrm.push(0, 0, facing); uv.push(facing * p[0], p[1]); }
     for (let t = 0; t < tris.length; t += 3) {
       const [a, b, c] = [tris[t], tris[t + 1], tris[t + 2]];
       if (facing > 0) idx.push(base + a, base + b, base + c); else idx.push(base + a, base + c, base + b);
     }
   }
-  return makeGeometry(pos, nrm, idx);
+  return makeGeometry(pos, nrm, idx, uv);
 }

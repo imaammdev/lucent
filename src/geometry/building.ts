@@ -8,7 +8,7 @@ type Pt = [number, number];
 export interface Opening {
   /** Centre of the opening along the wall, metres from the wall's middle (negative = left, seen from the front). */
   x: number;
-  /** Bottom edge above the floor. 0 (default) makes a door: the opening is cut up from the bottom edge. */
+  /** Bottom edge above the floor. 0 (default) makes a door: the opening is cut up from the bottom edge. With a gable, windows can sit up in the triangle too. */
   y?: number;
   width: number;
   height: number;
@@ -43,7 +43,9 @@ export function wall(o: WallOptions): Geometry {
   for (const op of o.openings ?? []) {
     const y = op.y ?? 0;
     if (op.x - op.width / 2 <= -w + 1e-3 || op.x + op.width / 2 >= w - 1e-3) throw new Error(`[lucent] wall: the opening at x ${op.x} (width ${op.width}) reaches the wall's end; keep it inside ±${w}.`);
-    if (y + op.height >= H - 1e-3) throw new Error(`[lucent] wall: the opening at x ${op.x} reaches the top (y ${y} + height ${op.height} ≥ ${H}).`);
+    // Under the top edge, or (with a gable) under both sloping edges at the opening's corners: attic windows.
+    const top = o.pitch ? H + (w - Math.max(Math.abs(op.x - op.width / 2), Math.abs(op.x + op.width / 2))) * Math.tan((o.pitch * Math.PI) / 180) : H;
+    if (y + op.height >= top - 0.02) throw new Error(`[lucent] wall: the opening at x ${op.x} reaches the top (y ${y} + height ${op.height} must stay under ${+(top - 0.02).toFixed(3)}${o.pitch ? ', the gable edge above it' : ''}).`);
     (y <= 1e-3 ? doors : windows).push(op);
   }
   doors.sort((a, b) => a.x - b.x);
@@ -87,5 +89,9 @@ export function roof(o: RoofOptions): Geometry {
   if (!(pitch > 0.01 && pitch < 1.5)) throw new Error('[lucent] roof pitch is in degrees, between 1 and 85.');
   const w = o.width / 2, t = Math.tan(pitch), e = w + ov, rise = w * t, up = th / Math.cos(pitch);
   const outline: Pt[] = [[-e, -ov * t], [0, rise], [e, -ov * t], [e, -ov * t + up], [0, rise + up], [-e, -ov * t + up]];
-  return extrude(outline, { depth: o.length + 2 * ov });
+  const g = extrude(outline, { depth: o.length + 2 * ov });
+  // Texture u along the ridge, v across the slopes: rows drawn across an image become rows of tiles along the eaves.
+  const uv = g.uvs;
+  for (let i = 0; i < uv.length; i += 2) { const u = uv[i]; uv[i] = uv[i + 1]; uv[i + 1] = u; }
+  return g;
 }
