@@ -71,3 +71,50 @@ describe('humanoid looks', () => {
     expect(m.meshes.glintRight).toBeTruthy(); expect(m.meshes.browRight).toBeTruthy();
   }, 30000);
 });
+
+describe('motion: reach, hold, crouch', () => {
+  const make = () => { const rig = humanoid({ height: 1.7 }); return model({ parts: { ...rig.parts, ...rig.face() } }); };
+  const palm = (m: ReturnType<typeof make>, side: 'Left' | 'Right') => {
+    m.updateWorld();
+    const h = m.parts[`hand${side}`];
+    return m4.transformPoint(h.worldMatrix, [0, -Math.hypot(...h.position) * 0.35, 0]);
+  };
+  it('puts each hand on a reachable point: low in front, up high, front-right, across', () => {
+    for (const [side, p] of [['Right', [-0.25, 0.9, 0.35]], ['Left', [0.3, 1.9, 0.2]], ['Right', [-0.5, 1.2, 0.35]], ['Left', [0.15, 1.2, 0.45]]] as const) {
+      const m = make(), mv = motion(m, { blink: false, energy: 0 });
+      if (side === 'Right') mv.reachRight = [...p]; else mv.reachLeft = [...p];
+      run(m, 2);
+      const h = palm(m, side);
+      expect(Math.hypot(h[0] - p[0], h[1] - p[1], h[2] - p[2])).toBeLessThan(0.05);
+    }
+  });
+  it('follows the character when it is moved and turned', () => {
+    const m = make(); m.position = [3, 0, -2]; m.rotation = [0, 2.1, 0];
+    const mv = motion(m, { blink: false, energy: 0 }), c = Math.cos(2.1), sn = Math.sin(2.1), lx = -0.22, lz = 0.4;
+    const target: [number, number, number] = [3 + lx * c + lz * sn, 1.1, -2 - lx * sn + lz * c];   // 0.4 m in front of the right shoulder, turned with the body
+    mv.reachRight = target; run(m, 2);
+    const h = palm(m, 'Right');
+    expect(Math.hypot(h[0] - target[0], h[1] - target[1], h[2] - target[2])).toBeLessThan(0.05);
+  });
+  it('holds a node at the hand and carries with both hands; release lets go', () => {
+    const m = make(), mv = motion(m, { blink: false });
+    const crate = model({ parts: { box: {} } });
+    mv.hold(crate, { hand: 'both', width: 0.4 }); run(m, 2);
+    const a = palm(m, 'Left'), b = palm(m, 'Right');
+    expect(Math.hypot(a[0] - b[0], a[2] - b[2])).toBeGreaterThan(0.3);
+    expect(crate.position[1]).toBeGreaterThan(0.8);
+    expect(crate.position[2]).toBeGreaterThan(0.2);              // in front of the chest
+    expect(mv.holding).toBe(crate);
+    const before = [...crate.position];
+    expect(mv.release()).toBe(crate);
+    run(m, 1);
+    expect(crate.position).toEqual(before);
+  });
+  it('crouches without the feet leaving the floor or sinking', () => {
+    const m = make(); motion(m, { crouch: 1, blink: false, energy: 0 }); run(m, 2);
+    m.updateWorld();
+    const ankle = m.parts.footLeft.worldPosition, hips = m.parts.hips.worldPosition;
+    expect(hips[1]).toBeLessThan(0.75);                          // much lower than standing (~0.9)
+    expect(Math.abs(ankle[1] - 0.07)).toBeLessThan(0.08);
+  });
+});

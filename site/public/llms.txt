@@ -277,6 +277,18 @@ moves.play('wave', 2)                            // 'wave' | 'cheer' (both arms)
 moves.play('point', { seconds: 3, arm: 'left' }) // wave and point use the right arm unless you say; keep props in the other hand
 moves.gesture = 'wave'; moves.gesture = null     // hold a gesture while something is true, then stop
 ```
+Working with things (building, cooking, carrying, climbing):
+```ts
+const moves = motion(worker, { speed: () => speed, crouch: () => crouchAmount })  // crouch 0 stands … 1 squats (knees bend, feet stay put)
+moves.reachRight = [x, y, z]      // put the right hand's palm on a world point or a node (null lets go); reachLeft too
+moves.hold(brick)                 // brick (added to the scene with app.add) now rides in the right hand, turned with the body
+moves.hold(door, { hand: 'both', width: 0.8 })   // carried in front with both hands, hands `width` apart
+moves.release()                   // let go: it stays where it is; move it into its final place yourself (snap or tween)
+moves.gesture = 'hammer'          // hammering with the right arm (hold a hammer in that hand)
+```
+- Typical job loop, all driven by time so videos render the same: walk to the pile (`speed` from your path), `crouch` + `reachRight` to the pile, `hold(item)`, turn, `reachRight` to where it goes (crouch for low places), `release()`, then show the item fixed there. Each step a fraction of a second; a whole pick-and-place cycle ~1.5–2 s reads naturally.
+- Reach targets must be in front of or beside the body on the hand's own side (a hand can't cross in front of the other shoulder) and within arm's length (~0.33 × height from the shoulder); farther targets get the arm stretched toward them. Climbing a ladder: move the character up with your path and alternate `reachLeft`/`reachRight` to the rung above, with a little `crouch` bobbing.
+- For many repeated placements (laying hundreds of bricks), show a few in real time, then a time-lapse: place the rest from a schedule (`instanced` with each item's time) while the character walks along the work reaching at it.
 - Face options: `face({ iris, eye, pupil, lid, brows: colour | false, nose: colour | false, mouth: colour | false, smile: 0..1, blush: true | false | colour, size })`. Eyebrows default to the hair colour. Cheeks blush on chibi and cartoon styles.
 - Looks best: `outline: { width: height * 0.004 }`, a white skin material with `roughness: 0.55`, and the studio or overcast environment. Chibi and cartoon styles read as cute game characters; realistic is plainer.
 - With physics: `const player = world.character(hero, { radius: 0.3, height: 1.25 })` and feed its velocity and `grounded` to motion, as above. Along a path: `follow(hero, road, { speed: 1.2, onUpdate: (s) => (speed = s.speed) })` and `motion(hero, { speed: () => speed })`.

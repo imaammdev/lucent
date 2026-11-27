@@ -7,7 +7,17 @@ import { read, type MaybeReactive } from '../reactive.js';
 import type { Model } from '../model/model.js';
 import type { Node } from '../scene/node.js';
 
-export type Gesture = 'wave' | 'cheer' | 'point';
+export type Gesture = 'wave' | 'cheer' | 'point' | 'hammer';
+
+type Target = Vec3 | Node;
+export interface HoldOptions {
+  /** Which hand holds it. 'both' carries it in front with both hands (a box, a door, a pane). Default 'right'. */
+  hand?: 'left' | 'right' | 'both';
+  /** With 'both': how far apart the hands are, metres. Default 0.4. */
+  width?: number;
+  /** Where the held thing sits relative to the hand(s), in the character's frame (x right, y up, z forward). Default [0, 0, 0]. */
+  offset?: Vec3;
+}
 
 export interface MotionOptions {
   /** How fast it moves over the ground, m/s (0 stands). Read it from physics: `() => Math.hypot(hero.velocity[0], hero.velocity[2])`. */
@@ -20,6 +30,8 @@ export interface MotionOptions {
   blink?: boolean;
   /** How lively the idle is, 0..2. Default 1. */
   energy?: number;
+  /** Bend down: 0 stands, 1 is a full squat (knees bent, back leaning). For picking things up and working low. */
+  crouch?: MaybeReactive<number>;
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -28,18 +40,26 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math
 export class Motion {
   /** Hold a gesture while set: `motion.gesture = 'wave'`; `null` stops it. */
   gesture: Gesture | null = null;
-  /** Which arm waves and points ('cheer' uses both). Default 'right', so a prop can stay in the left hand. */
+  /** Which arm waves, points and hammers ('cheer' uses both). Default 'right', so a prop can stay in the left hand. */
   arm: 'left' | 'right' = 'right';
+  /** Reach the left hand to a point or node (world space); null lets the arm go. The arm bends to get there and stretches toward it when it's too far. */
+  reachLeft: Target | null = null;
+  /** Reach the right hand to a point or node; null lets go. */
+  reachRight: Target | null = null;
+  private held: { node: Node; o: HoldOptions } | null = null;
+  private reachW = { left: 0, right: 0 };
   private gestureUntil = -1;
   private weights = { walk: 0, run: 0, air: 0, gesture: 0 };
   private phase = 0;
   private speed = 0;
   private time = 0;
   private nextBlink = 1.2;
+  private crouchW = 0;
   private head = { yaw: 0, pitch: 0 };
   private hipsBase: Vec3;
   private legLength: number;
   private stopped = false;
+  private lastTarget: { left: Vec3 | null; right: Vec3 | null } = { left: null, right: null };
 
   constructor(readonly model: Model, private o: MotionOptions = {}) {
     const hips = model.parts.hips;
@@ -60,12 +80,83 @@ export class Motion {
     this.gestureUntil = this.time + (o.seconds ?? 2);
   }
 
+  /**
+   * Hold something: each frame it's placed at the hand (or between both hands) and turned with the character.
+   * The node must be added to the scene itself (`app.add(brick)`), not inside another moving group.
+   * With hand 'both' the arms come forward to carry it at chest height unless you reach them elsewhere.
+   */
+  hold(node: Node, options: HoldOptions = {}) { this.held = { node, o: options }; }
+
+  /** Let go of what's held; it stays where it is (move it into place yourself). Returns it. */
+  release(): Node | null { const n = this.held?.node ?? null; this.held = null; return n; }
+
+  /** What's held now, if anything. */
+  get holding(): Node | null { return this.held?.node ?? null; }
+
   /** Stop driving the joints (they keep their last pose). */
   stop() { this.stopped = true; }
 
   private set(name: string, v: number) {
     const j = this.model.joints[name];
     if (j) j.value = v;
+  }
+
+  /** Where an arm should reach this frame (world space), or null. */
+  private armTarget(arm: 'left' | 'right'): Vec3 | null {
+    const t = arm === 'left' ? this.reachLeft : this.reachRight;
+    if (t) return Array.isArray(t) ? (t as Vec3) : (t as Node).worldPosition;
+    const h = this.held;
+    if (h && (h.o.hand === 'both' || (h.o.hand ?? 'right') === arm)) {
+      // Carry pose: hands in front of the chest (both hands), or a one-handed carry low at the side.
+      const H = this.legLength * 2.1, w = h.o.width ?? 0.4, both = h.o.hand === 'both', sx = arm === 'left' ? 1 : -1;
+      const local: Vec3 = both ? [sx * w / 2, H * 0.62, H * 0.24] : [sx * H * 0.13, H * 0.42, H * 0.12];
+      return m4.transformPoint(this.model.worldMatrix, local);
+    }
+    return null;
+  }
+
+  /** Arm angles (shoulder, upperArm, forearm, degrees) that put that hand's palm at `p`. */
+  private solveArm(arm: 'left' | 'right', p: Vec3): [number, number, number] | null {
+    const name = arm === 'left' ? 'Left' : 'Right';
+    const sp = this.model.parts[`shoulder${name}`], ua = this.model.parts[`upperArm${name}`], fa = this.model.parts[`forearm${name}`], hd = this.model.parts[`hand${name}`];
+    if (!sp?.parent || !ua || !fa || !hd) return null;
+    // Work in the left arm's frame: the chest's, with x mirrored for the right arm.
+    const inv = m4.invert(m4.create(), sp.parent.worldMatrix);
+    if (!inv) return null;
+    const q = m4.transformPoint(inv, p);
+    const T: Vec3 = [q[0] - sp.position[0], q[1] - sp.position[1], q[2] - sp.position[2]];
+    if (arm === 'right') T[0] = -T[0];
+    const u = Math.hypot(...fa.position), f = Math.hypot(...hd.position) * 1.35;   // to the middle of the palm
+    const d = Math.max(Math.abs(u - f) + 1e-3, Math.min(u + f - 1e-3, Math.hypot(...T)));
+    const cf = Math.max(-1, Math.min(1, (d * d - u * u - f * f) / (2 * u * f)));
+    const fore = -Math.acos(cf);
+    const vy = -u - f * Math.cos(fore), vz = -f * Math.sin(fore);
+    const sinPhi = Math.max(-1, Math.min(1, T[0] / -vy));
+    const phi = Math.asin(sinPhi);
+    const ul = this.model.parts.upperArmLeft ?? ua;   // the left arm's resting angle (the right one is its mirror)
+    const base = ul.quaternion ? 2 * Math.atan2(ul.quaternion[2], ul.quaternion[3]) : ul.rotation[2];   // the rig's resting arm angle
+    const shoulder = Math.atan2(T[2], T[1]) - Math.atan2(vz, vy * Math.cos(phi));
+    const deg = 180 / Math.PI, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    return [wrap(shoulder) * deg, (phi - base) * deg, fore * deg];
+  }
+
+  /** Put the held node at the hand(s), facing the way the character faces. */
+  private placeHeld() {
+    const h = this.held;
+    if (!h) return;
+    this.model.updateWorld();
+    const palm = (name: string) => {
+      const hd = this.model.parts[`hand${name}`];
+      return hd ? m4.transformPoint(hd.worldMatrix, [0, -Math.hypot(...hd.position) * 0.35, 0]) : this.model.worldPosition;
+    };
+    const hand = h.o.hand ?? 'right';
+    let p: Vec3;
+    if (hand === 'both') { const a = palm('Left'), b = palm('Right'); p = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]; }
+    else p = palm(hand === 'left' ? 'Left' : 'Right');
+    const w = this.model.worldMatrix, o = h.o.offset ?? [0, 0, 0];
+    p = [p[0] + w[0] * o[0] + w[4] * o[1] + w[8] * o[2], p[1] + w[1] * o[0] + w[5] * o[1] + w[9] * o[2], p[2] + w[2] * o[0] + w[6] * o[1] + w[10] * o[2]];
+    h.node.position = p;
+    h.node.rotation = [0, Math.atan2(w[8], w[10]), 0];
   }
 
   private update(dt: number) {
@@ -104,10 +195,24 @@ export class Motion {
 
     // Body: bob (highest mid-stance), lean forward with speed, breathe when idle, twist against the stride.
     const idle = 1 - walk;
+    let crouchDrop = 0;
     const bob = L * (0.035 + 0.05 * run) * walk * Math.abs(Math.sin(this.phase)) + L * 0.008 * idle * energy * (1 + Math.sin(t * 1.7)) * 0.5;
+    // Crouch: thighs forward, knees bent so the feet stay put, hips drop to match, back leans in.
+    this.crouchW += (Math.max(0, Math.min(1, read(this.o.crouch ?? 0))) - this.crouchW) * k(8);
+    const c = this.crouchW * (1 - walk * 0.7);
+    if (c > 1e-4) {
+      const th = 72 * c, kneeA = 140 * c;                    // thigh forward, shin back: the foot stays roughly under the hip
+      const rad = Math.PI / 180, lt = Math.hypot(...(this.model.parts.shinLeft?.position ?? [0, L / 2, 0])), ls = Math.hypot(...(this.model.parts.footLeft?.position ?? [0, L / 2, 0]));
+      for (const side of ['Left', 'Right']) {
+        this.set(`thigh${side}`, (this.model.joints[`thigh${side}`]?.value ?? 0) * (1 - c) - th);
+        this.set(`shin${side}`, (this.model.joints[`shin${side}`]?.value ?? 0) * (1 - c) + kneeA);
+        this.set(`foot${side}`, (this.model.joints[`foot${side}`]?.value ?? 0) * (1 - c) - th * 0.15);
+      }
+      crouchDrop = lt + ls - (lt * Math.cos(th * rad) + ls * Math.cos((kneeA - th) * rad));
+    }
     const hips = this.model.parts.hips;
-    if (hips) hips.position = [this.hipsBase[0], this.hipsBase[1] - bob - air * L * 0.04, this.hipsBase[2]];
-    this.set('spine', (3 + 11 * run) * walk + idle * energy * 1.5 * Math.sin(t * 1.7) + air * -6);
+    if (hips) hips.position = [this.hipsBase[0], this.hipsBase[1] - bob - air * L * 0.04 - crouchDrop, this.hipsBase[2]];
+    this.set('spine', (3 + 11 * run) * walk + idle * energy * 1.5 * Math.sin(t * 1.7) + air * -6 + 32 * c);
     this.set('chest', 7 * walk * s + idle * energy * 2.5 * Math.sin(t * 0.6));
 
     // Arms: swing against the legs, bend more when running; rest close to the body when idle.
@@ -126,14 +231,26 @@ export class Motion {
           if (gesture === 'wave') { shoulder += (-15 - shoulder) * g; upper += (135 - upper) * g; fore += (-45 - 38 * Math.sin(t * 9) - fore) * g; }
           if (gesture === 'cheer') { shoulder += (-10 - shoulder) * g; upper += (150 + 8 * Math.sin(t * 8) - upper) * g; fore += (-15 - fore) * g; }
           if (gesture === 'point') { shoulder += (-80 - shoulder) * g; upper += (18 - upper) * g; fore += (-5 - fore) * g; }
+          if (gesture === 'hammer') { const hit = Math.pow(Math.abs(Math.sin(t * 5)), 0.6); shoulder += (-55 - 55 * hit - shoulder) * g; upper += (20 - upper) * g; fore += (-95 + 50 * hit - fore) * g; }
         }
+      }
+      // Reaching (or carrying with both hands): solve the arm to the target and blend it in.
+      const key = side > 0 ? 'left' : 'right';
+      const target = this.armTarget(key);
+      this.reachW[key] += ((target ? 1 : 0) - this.reachW[key]) * k(9);
+      if (this.reachW[key] > 1e-3 && (target || this.lastTarget[key])) {
+        if (target) this.lastTarget[key] = target;
+        const ik = this.solveArm(key, this.lastTarget[key]!);
+        if (ik) { const r = this.reachW[key]; shoulder += (ik[0] - shoulder) * r; upper += (ik[1] - upper) * r; fore += (ik[2] - fore) * r; }
       }
       this.set(`shoulder${name}`, shoulder);
       this.set(`upperArm${name}`, upper);
       this.set(`forearm${name}`, fore);
       this.set(`hand${name}`, -8 * walk);
     };
+    this.model.updateWorld();
     arms(1); arms(-1);
+    this.placeHeld();
 
     // Head: look at a target, or ahead with a gentle idle drift.
     let yaw = idle * energy * 8 * Math.sin(t * 0.37), pitch = air * -8;
