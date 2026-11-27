@@ -194,6 +194,9 @@ export class AmbientOcclusion {
     this.view = this.enabled && this.result ? this.result.createView() : (this.white?.createView() ?? this.view);
   }
 
+  /** @internal The prepass depth (for depth of field). */
+  get depthTexture() { return this.depth; }
+
   resize(w: number, h: number) {
     this.w = w;
     this.h = h;

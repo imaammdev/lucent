@@ -26,6 +26,8 @@ file renders the same film every time) and encodes an MP4 with ffmpeg.
   --keys <script>      Press input actions while rendering (as for check)
   --quality <q>        'high' (default), 'medium' or 'draft'
   --no-audio           Leave out the soundtrack (by default everything sound() plays is mixed in)
+  --motion-blur <n>    Real motion blur: average n sub-frames per frame (4–8; renders n times slower)
+  --shutter <s>        Share of the frame the shutter is open, 0..1 (default 0.5, the film look)
   --ffmpeg <path>      ffmpeg to use (or set FFMPEG); needs an H.264 encoder
 
 lucent check:
@@ -55,7 +57,7 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
   const [cmd, file, ...rest] = argv;
-  const o = { cmd, file, audio: true, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
+  const o = { cmd, file, audio: true, motionBlur: 1, shutter: 0.5, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
     output: 'lucent.mp4', duration: 5, fps: 30, start: 0, quality: 'high', ffmpeg: process.env.FFMPEG, sizeSet: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i], v = rest[i + 1];
@@ -68,6 +70,8 @@ function parseArgs(argv) {
     else if (a === '--start') { o.start = Number(v); i++; }
     else if (a === '--quality') { o.quality = v; i++; }
     else if (a === '--no-audio') o.audio = false;
+    else if (a === '--motion-blur') { o.motionBlur = Math.max(1, Math.round(Number(v))); i++; }
+    else if (a === '--shutter') { o.shutter = Math.max(0.05, Math.min(1, Number(v))); i++; }
     else if (a === '--ffmpeg') { o.ffmpeg = v; i++; }
     else if (a === '--chrome') { o.chrome = v; i++; }
     else if (a === '--json') o.json = true;
@@ -562,17 +566,49 @@ try {
     // Take over the clock; stepping (not seeking) keeps physics and games exact too.
     await page.evaluate(() => window.__lucentApps.forEach((a) => a.pause()));
     const step = 1 / o.fps;
-    const advance = (to) => page.evaluate(async ({ to, step, keys }) => {
+    // Move the clock to `to`. With motion blur, the frame is the average of `blur` sub-frames spread over the
+    // shutter time before it (shutter 0.5 = the film-camera 180° rule), drawn over the canvas for the capture.
+    const advance = (to, blur = 1) => page.evaluate(async ({ to, step, keys, blur, shutter }) => {
       const app = window.__lucentApps[0], inp = (window.__lucentInputs || [])[0];
       const state = (window.__lcKeys ??= keys.map((k) => ({ ...k, on: false })));
-      while (app.time.value < to - 1e-6) {
-        const now = app.time.value;
-        if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
-        app.step(step);
+      const go = (t) => {
+        while (app.time.value < t - 1e-6) {
+          const now = app.time.value;
+          if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
+          app.step(Math.min(step, t - now));
+        }
+      };
+      const from = app.time.value, open = to - shutter * step;
+      if (blur <= 1 || open < from - 1e-6) {
+        go(to);
+        if (app.time.value === 0) app.seek(0);
+        await app.renderer.device.queue.onSubmittedWorkDone();
+        if (window.__lcAccum) window.__lcAccum.canvas.style.visibility = 'hidden';
+        return;
       }
-      if (app.time.value === 0) app.seek(0);
-      await app.renderer.device.queue.onSubmittedWorkDone();
-    }, { to, step, keys: o.keys });
+      const src = app.renderer.canvas, w = src.width, h = src.height;
+      let A = window.__lcAccum;
+      if (!A || A.w !== w || A.h !== h) {
+        A?.canvas.remove();
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const r = src.getBoundingClientRect();
+        Object.assign(canvas.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', pointerEvents: 'none' });
+        src.after(canvas);
+        A = window.__lcAccum = { canvas, w, h, ctx: canvas.getContext('2d', { willReadFrequently: true }), sum: new Float32Array(w * h * 4) };
+      }
+      A.sum.fill(0);
+      for (let k = 0; k < blur; k++) {
+        go(open + (shutter * step * (k + 1)) / blur);
+        A.ctx.drawImage(src, 0, 0);
+        const d = A.ctx.getImageData(0, 0, w, h).data;
+        for (let i = 0; i < d.length; i++) A.sum[i] += d[i];
+      }
+      const img = A.ctx.createImageData(w, h);
+      for (let i = 0; i < img.data.length; i++) img.data[i] = A.sum[i] / blur + 0.5;
+      A.ctx.putImageData(img, 0, 0);
+      A.canvas.style.visibility = 'visible';
+    }, { to, step, keys: o.keys, blur, shutter: o.shutter });
     if (o.start > 0) await advance(o.start);
 
     const crf = { high: 16, medium: 21, draft: 28 }[o.quality] ?? 16;
@@ -585,7 +621,7 @@ try {
     const done = new Promise((res) => ff.on('close', res));
     const frames = Math.round(o.duration * o.fps), t0 = Date.now();
     for (let f = 0; f < frames; f++) {
-      await advance(o.start + f * step);
+      await advance(o.start + f * step, o.motionBlur);
       // JPEG at high quality: ~10x faster to capture than PNG, and invisible once encoded to H.264.
       const frame = await page.screenshot({ type: 'jpeg', quality: o.quality === 'draft' ? 85 : 96 });
       if (!ff.stdin.write(frame)) await new Promise((res) => ff.stdin.once('drain', res));

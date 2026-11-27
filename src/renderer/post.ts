@@ -58,6 +58,58 @@ fn tap(uv: vec2f, o: vec2f) -> vec3f { return textureSample(src, samp, uv + o * 
 }
 `;
 
+// Depth of field: each pixel gathers a disc of neighbours sized by its circle of confusion (how far it is from
+// the focus distance). Neighbours only spread onto this pixel as far as their own blur reaches, and farther
+// ones can't blur over a sharper, nearer pixel, so in-focus edges stay crisp.
+const DOF_SHADER = /* wgsl */ `
+${FULLSCREEN}
+struct P { texel: vec2f, near: f32, far: f32, focus: f32, range: f32, maxRadius: f32, strength: f32 }
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var depthTex: texture_depth_2d;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var<uniform> params: P;
+
+fn linearDepth(px: vec2i) -> f32 {
+  let d = textureLoad(depthTex, px, 0);
+  return params.near * params.far / (params.far - d * (params.far - params.near));
+}
+// Blur radius in pixels for a distance: none inside the focus band, growing like a lens away from it.
+fn coc(z: f32) -> f32 {
+  let off = max(abs(z - params.focus) - params.range * 0.5, 0.0);
+  return min(params.maxRadius, params.strength * off / max(z, 0.05) * params.maxRadius);
+}
+
+@fragment fn fs(in: FsOut) -> @location(0) vec4f {
+  let size = vec2i(textureDimensions(depthTex));
+  let px = clamp(vec2i(in.uv * vec2f(size)), vec2i(0), size - 1);
+  let z0 = linearDepth(px);
+  let c0 = coc(z0);
+  let centre = textureSampleLevel(src, samp, in.uv, 0.0);
+  if (c0 < 0.5 && params.maxRadius < 0.5) { return centre; }
+  // Search as far as the biggest blur could reach onto this pixel.
+  let reach = max(c0, params.maxRadius * 0.6);
+  var sum = centre.rgb * 0.5;
+  var wsum = 0.5;
+  let N = 64;
+  // Rotate the sample spiral per pixel (interleaved gradient noise): rings of samples become fine grain.
+  let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715))));
+  for (var i = 0; i < N; i++) {
+    let fi = f32(i) + jitter;
+    let r = sqrt(fi / f32(N)) * reach;
+    let a = fi * 2.39996323 + jitter * 6.2831853;
+    let o = vec2f(cos(a), sin(a)) * r;
+    let q = clamp(px + vec2i(round(o)), vec2i(0), size - 1);
+    let zs = linearDepth(q);
+    var cs = coc(zs);
+    if (zs > z0) { cs = min(cs, c0 * 1.5 + 0.5); }      // a farther sample can't spread over a nearer, sharper pixel
+    let w = saturate(cs - r + 1.0);
+    sum += textureSampleLevel(src, samp, (vec2f(q) + 0.5) / vec2f(size), 0.0).rgb * w;
+    wsum += w;
+  }
+  return vec4f(sum / wsum, centre.a);
+}
+`;
+
 const COMPOSITE_SHADER = /* wgsl */ `
 ${FULLSCREEN}
 struct P { exposure: f32, bloom: f32, tonemap: f32, vignette: f32, grain: f32, time: f32, transparent: f32, levels: f32 }
@@ -159,6 +211,15 @@ export class PostProcess {
   bloomRadius = 1;
   vignette = 0.18;
   grain = 0.12;
+  /** Depth of field: off unless enabled. Focus distance and band in metres; blur 0..1; max radius as a share of the picture height. */
+  dof = { enabled: false, focus: 5, range: 0.5, blur: 0.5, maxRadius: 0.022 };
+  /** @internal set by the renderer each frame. */
+  camera = { near: 0.05, far: 500 };
+  private dofPipeline: GPURenderPipeline | null = null;
+  private dofTex: GPUTexture | null = null;
+  private dofBG: GPUBindGroup | null = null;
+  private dofBuf: GPUBuffer | null = null;
+  private dofDepth: GPUTexture | null = null;
 
   private module: GPUShaderModule;
   private compositeModule: GPUShaderModule;
@@ -216,6 +277,45 @@ export class PostProcess {
         if (o.bloom.radius !== undefined) this.bloomRadius = o.bloom.radius;
       }
     }
+  }
+
+  /**
+   * Blur by depth into a scratch texture and copy it back over the HDR image, so bloom and tone mapping work as
+   * usual. Needs the depth prepass (the renderer runs it when depth of field is on).
+   */
+  renderDof(enc: GPUCommandEncoder, depth: GPUTexture) {
+    if (!this.dof.enabled || !this.source) return;
+    const src = this.source, d = this.device;
+    if (!this.dofPipeline) {
+      const m = d.createShaderModule({ code: DOF_SHADER, label: 'lucent dof' });
+      this.dofPipeline = d.createRenderPipeline({ layout: 'auto', vertex: { module: m, entryPoint: 'vs_fullscreen' }, fragment: { module: m, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] } });
+      this.dofBuf = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    }
+    if (!this.dofTex || this.dofTex.width !== src.width || this.dofTex.height !== src.height) {
+      this.dofTex?.destroy();
+      this.dofTex = d.createTexture({ size: [src.width, src.height], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, label: 'lucent dof' });
+      this.dofBG = null;
+    }
+    if (!this.dofBG || this.dofDepth !== depth) {
+      this.dofDepth = depth;
+      this.dofBG = d.createBindGroup({
+        layout: this.dofPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: src.createView() },
+          { binding: 1, resource: depth.createView() },
+          { binding: 2, resource: this.sampler },
+          { binding: 3, resource: { buffer: this.dofBuf! } },
+        ],
+      });
+    }
+    const o = this.dof;
+    d.queue.writeBuffer(this.dofBuf!, 0, new Float32Array([1 / src.width, 1 / src.height, this.camera.near, this.camera.far, o.focus, o.range, o.maxRadius * src.height * Math.min(1, Math.max(0, o.blur) * 2), Math.max(0.05, o.blur * 2)]));
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: this.dofTex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    pass.setPipeline(this.dofPipeline);
+    pass.setBindGroup(0, this.dofBG);
+    pass.draw(3);
+    pass.end();
+    enc.copyTextureToTexture({ texture: this.dofTex }, { texture: src }, [src.width, src.height]);
   }
 
   /** Recreate the mip chain for a new HDR source texture. */

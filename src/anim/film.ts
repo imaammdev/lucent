@@ -187,3 +187,38 @@ export function shots(app: App, list: readonly Shot[], options: ShotOptions = {}
   });
   return () => { offFrame(); black?.remove(); };
 }
+
+export interface DepthOfFieldOptions {
+  /** What's sharp: a node or point (the focus follows it), a distance in metres from the camera, or a getter of either. */
+  focus: Place | number | (() => number);
+  /** How strong the blur is away from focus, 0..1. 0.3 is subtle, 0.6 cinematic, 1 a macro look. Default 0.5. Can be a getter (a focus pull). */
+  blur?: number | (() => number);
+  /** Depth of the sharp zone around the focus, metres. Default 0.6. */
+  range?: number;
+}
+
+/**
+ * A camera lens look: sharp at the focus, softly blurred in front and behind. Great for close-ups and product shots.
+ *
+ * ```ts
+ * depthOfField(app, { focus: hero, blur: 0.6 })                  // keep the hero sharp wherever it goes
+ * depthOfField(app, { focus: () => (app.time.value < 4 ? cup : plate) })   // rack focus between two things
+ * ```
+ * Returns a function that turns it off.
+ */
+export function depthOfField(app: App, options: DepthOfFieldOptions): () => void {
+  const dof = app.renderer.post.dof;
+  const update = () => {
+    const f = options.focus;
+    const v = typeof f === 'function' ? (f as () => Vec3 | Node | number)() : f;
+    const cam = app.camera.position;
+    let dist: number;
+    if (typeof v === 'number') dist = v;
+    else { const p = Array.isArray(v) ? (v as Vec3) : (v as Node).worldPosition; dist = Math.hypot(p[0] - cam[0], p[1] - cam[1], p[2] - cam[2]); }
+    const b = typeof options.blur === 'function' ? options.blur() : options.blur ?? 0.5;
+    Object.assign(dof, { enabled: b > 0, focus: Math.max(0.05, dist), blur: b, range: options.range ?? 0.6 });
+  };
+  update();
+  const off = app.onFrame(update);   // after camera rigs registered earlier, so the focus distance matches this frame
+  return () => { off(); dof.enabled = false; };
+}

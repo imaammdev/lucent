@@ -209,7 +209,7 @@ export class Renderer {
     this.depthTex?.destroy();
     this.hdrTex = this.device.createTexture({
       size: [w, h], format: HDR_FORMAT, label: 'lucent hdr',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     this.msaaTex = this.samples > 1
       ? this.device.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
@@ -330,7 +330,7 @@ export class Renderer {
     blended.sort((a, b) => a.m.renderOrder - b.m.renderOrder || b.d - a.d);
 
     // Depth + normal prepass and GTAO.
-    if (this.ao.enabled) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
+    if (this.ao.enabled || this.post.dof.enabled) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
 
     const transparent = scene.background === 'transparent';
     const pass = enc.beginRenderPass({
@@ -356,6 +356,10 @@ export class Renderer {
     for (const { m } of blended) this.draw(pass, m, false);
     pass.end();
 
+    if (this.post.dof.enabled && this.ao.depthTexture) {
+      this.post.camera = { near: camera.near, far: camera.far };
+      this.post.renderDof(enc, this.ao.depthTexture);
+    }
     this.post.render(enc, this.context.getCurrentTexture().createView(), time, transparent);
     this.device.queue.submit([enc.finish()]);
     this.info.pipelines = this.pipelines.size;
