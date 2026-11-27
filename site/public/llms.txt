@@ -67,8 +67,10 @@ App members:
 
 - `mesh({ geometry, material, position, rotation, quaternion, scale, visible, castShadow, receiveShadow, onClick, onPointerEnter, onPointerLeave, onFrame, ref })`.
 - `group(props, ...children)`: nodes that move together. `node.add(child)`, `node.children`, `node.traverse(fn)`.
-- `instanced({ geometry, material, count, each: (i, { time }) => ({ position, rotation, scale, color }), animate })`: thousands of copies in one draw call.
-- Every prop can be a value, a signal or a getter: `position: () => [Math.sin(app.time.value), 0.5, 0]`.
+- `instanced({ geometry, material, count, each: (i, { time }) => ({ position, rotation, scale, color }) })`: thousands of copies in one draw call. When `each` takes `{ time }` it re-runs every frame (moving copies); `each: (i) => …` runs once. Force either way with `animate: true | false`.
+- Every prop can be a value, a signal or a getter: `position: () => [Math.sin(app.time.value), 0.5, 0]`. That includes `geometry` and `material`, to swap them over time: `material: () => (app.time.value < 5 ? hot : cold)`.
+- Smoothly turn one shape into another: `morph([shapeA, shapeB, …], t)` where `t` (number, signal or getter) runs 0 → 1 (→ 2 with three shapes). Shapes must be built the same way (lathes are matched up for you, even smooth ones): `mesh({ geometry: morph([lathe(gob, { smooth: true }), lathe(vase, { smooth: true })], tween(app.time, 0, 1, { start: 4, duration: 3 })) })`.
+- Material properties animate like any node prop: `animate(mat, { emissiveIntensity: tween(app.time, 3, 0, { start: 8, duration: 2 }), opacity: … })`. To change one look into another (red-hot → clear glass), put two meshes with the same geometry in the same place and fade one's `opacity` down while the other's goes up.
 
 Geometry (sizes in metres; every shape is centred on its origin): `box(w, h, d)`, `roundedBox(w, h, d, radius)`, `sphere(r)`, `icosphere(r, detail)`, `plane(w, d)`, `cylinder(rTop, rBottom, h)`, `torus(r, tube)`, `torusKnot(r, tube)`. `cylinder` stands upright along y. `torus` lies in the XY plane (standing up like a wheel); `rotation: [Math.PI / 2, 0, 0]` lays it flat. `plane` lies flat (XZ), facing up. Custom: `new GeometryBuilder()` with `vertex(p, n, u, v)`, `grid(...)`, `build()`. Paths also make geometry (below).
 
@@ -77,7 +79,8 @@ Materials:
 - `unlit({ color, opacity, transparent })`.
 - `looks.outline(color, width)`: an ink edge; give a second mesh the same geometry and this material (or use `outline` in `model()`).
 - `looks.plastic(c)`, `looks.matte(c)`, `looks.metal(c)`, `looks.brushed(c)`, `looks.chrome()`, `looks.gold()`, `looks.carPaint(c)`, `looks.ceramic(c)`, `looks.glow(c, intensity)`, `looks.glass(tint, opacity)`.
-- Glass: `looks.glass('#0b0f16', 0.7)` is see-through with full-strength reflections (default 0.6 reads as clear glass outdoors; 0.8 tinted car windows). Model windows as real curved shapes (a `loft` cabin, a `lathe` dome) and put something behind them (seats, an interior), or they look empty.
+- Glass: `looks.glass(tint, opacity)` is see-through with full-strength reflections. `tint` is the colour it lays over what's behind and `opacity` how much (0 invisible, 1 solid). Clear glass: a near-black tint at 0.3–0.6 (`looks.glass('#0b0f16', 0.4)`), so the background shows through and the reflections read as glass. Tinted glass: a dark colour (`'#1d3b52'` blue, `'#24452c'` green bottle) at 0.5–0.7. A light tint (`'#cfe8ff'`) looks milky/frosted, not clear. Glass is seen by its reflections, so on a dark set give it something bright to reflect: an `areaLight` panel beside or behind it, or a brighter environment. Model windows as real shapes and put something behind them (seats, an interior lit by a warm `pointLight`), or they look empty.
+- Glow (hot metal, lava, neon, screens): `emissive` colour with `emissiveIntensity` 0.5–1.5 for a hot glow, 2–3 for neon; above ~3 bloom washes the frame out. Keep `bloom.strength` 0.2–0.5 (default is gentle). `looks.glow(c, 4)` is for small bright bits (lamps, sparks), not big surfaces. A glowing object doesn't light its surroundings: add a `pointLight` of the same colour inside or next to it.
 - Textures (set as `map` on `standard` or `unlit`; on a `box` or `plane` every face reads the right way round seen from outside): `await loadTexture(url)`, `checkerTexture(colorA, colorB, cells)`, `canvasTexture(width, height, (ctx) => { /* draw with 2D canvas */ })`.
 
 Lights (all optional; positions in metres; intensity is physical-ish, try 5–50 for points, 50–200 for spots):
@@ -133,8 +136,23 @@ extrude([[0, 0], [1.6, 0.25], [2.4, 0.15], [2.5, 0.45], [1.6, 0.62], [0, 0.42]],
 ```
 - `corners` rounds every corner of the outline; `bevel` rounds the front and back edges. Concave outlines work.
 - `holes: [outline, …]` cuts holes through it: wheel rims (`extrude(circle(0.25), { depth: 0.2, holes: [0,1,2,3,4].map((k) => circle(0.06, [Math.cos(k * 1.2566) * 0.15, Math.sin(k * 1.2566) * 0.15])) })`), window frames, brackets with bolt holes, letters like O and A.
+- Holes must sit inside the outline with a little gap (they can't touch the edge or each other). An opening cut from the edge, like a door, is a notch in the outline itself, or use `wall()`.
 - Outline helpers: `circle(radius, [cx, cy], segments)` and `rect(width, height, [cx, cy], cornerRadius)`.
-- A wing drawn as a top-view outline: extrude it, then `rotation: [Math.PI / 2, 0, 0]` lays it flat.
+- Which way it faces: the outline is drawn in x (right) and y (up), the thickness goes along z. A wing drawn as a top-view outline: `rotation: [Math.PI / 2, 0, 0]` lays it flat. `rotation: [0, Math.PI / 2, 0]` turns it so its thickness runs along x and the outline's x runs along −z (a side wall).
+
+**Buildings**: `wall()` and `roof()` make whole wall panels and pitched roofs, with openings cut cleanly.
+```ts
+const W = 8, L = 6, H = 2.8, pitch = 35                       // footprint W (x) by L (z), eaves height H
+mesh({ geometry: wall({ width: W, height: H, thickness: 0.2, openings: [
+  { x: 0, width: 1, height: 2.1 },                            // a door: y 0 (default) cuts up from the floor
+  { x: -2.5, y: 0.9, width: 1.2, height: 1.3 }, { x: 2.5, y: 0.9, width: 1.2, height: 1.3 },   // windows
+] }), material: walls, position: [0, 0, L / 2 - 0.1] })      // front wall; its front face is +z
+mesh({ geometry: wall({ width: L, height: H, pitch }), material: walls, position: [W / 2 - 0.1, 0, 0], rotation: [0, Math.PI / 2, 0] })   // end wall with gable
+mesh({ geometry: roof({ width: L, length: W, pitch, overhang: 0.3 }), material: tiles, position: [0, H, 0], rotation: [0, Math.PI / 2, 0] })  // ridge along x
+```
+- `wall`: stands on y = 0, centred on x, thickness along z. Opening `x` is its centre from the wall's middle; `y` its bottom edge. `pitch` adds a gable triangle that fits under `roof({ pitch })`. Stack floors by placing a second wall at `y = H`.
+- `roof`: its underside meets the wall tops at y = 0, the ridge runs along z (rotate by π/2 to run it along x). The ridge's underside is `width / 2 × tan(pitch)` above the wall tops. `width` is the building's width under the slopes; `overhang` sticks out at the eaves and the gable ends.
+- Fill the openings: glass as a thin `box` inside each window hole (`looks.glass`), frames as an `extrude(rect(w, h), { depth, holes: [rect(w - 0.12, h - 0.12)] })`, a door as a `roundedBox`. Detail sells it: sills, trim along the eaves, a chimney (`box`), steps, a warm `pointLight` inside so windows glow.
 
 **sweep**: carry a section along a path (points or a `path(...)`). Pipes, hoses, cables, handrails, horns, tails, tapered limbs. Two points make a straight piece; the section is carried along without twisting, its x to the right of travel and y up.
 ```ts
@@ -352,7 +370,7 @@ Paths: `const road = path([[0,0,0], [20,0,5], [35,0,-10], [10,0,-25]], { closed:
 
 Cameras:
 - `chaseCamera(app, node, { distance: 7, height: 2.5, angle: 0, side: 0, lookAhead: 3, lookHeight: 1 })`. The camera sits `distance` metres from the node at `angle` degrees around it: 0 behind, 90 on its right side, -90 left, 180 in front. Every option can be a number, getter, signal or keyframes. To swing from behind to the side over 8 s: `angle: tween(app.time, 0, 90, { duration: 8, ease: 'sine.inOut' })`, with `lookAhead: keyframes(app.time, [[0, 3], [8, 0]])` so the view looks down the road at first and is centred on the car at the side. Seen from its right side (90), the car's front points to the right of the frame.
-- `orbitCamera(app, { target: point | node, radius: 8, height: 3, speed: 15 (deg/s), angle })`.
+- `orbitCamera(app, { target: point | node, radius: 8, height: 3, speed: 15, angle: 0, lookHeight: 0.5 })`: circles `target` at `radius` metres, `height` metres above the target, starting at `angle` degrees (0 = on +z, in front) and turning `speed` degrees a second (0 holds still). It looks at the target raised by `lookHeight` metres, so pass `lookHeight: 0` to look exactly at the point.
 - Free camera moves: `createApp(el, { controls: false })`, then `animate(app.camera, { position: keyframes(t, …), target: keyframes(t, …), fov: tween(t, 40, 28) })`.
 - Cut between shots by switching on time: keep the stop function each rig returns and start another, or compute the camera yourself in `app.onFrame`.
 
@@ -375,7 +393,14 @@ npx lucent render game.ts -o play.mp4 --duration 10 --keys "up@0-3,jump@1.5,left
 ```
 - It steps the scene forward exactly one frame at a time and encodes H.264 with ffmpeg, so the same file renders the same film every time (frame for frame), even with physics. Use `rng(seed)`, never `Math.random`, or that breaks.
 - The scene starts paused at t = 0 (autoplay is held for you); everything moves only as frames are rendered. Animate from `app.time` (keyframes, tween, follow, camera rigs) or `app.onFrame` with `dt`.
-- HTML overlays you add to the page (titles, scores) are in the video. The page is exactly `--size` pixels.
+- HTML overlays you add to the page (titles, scores) are in the video. The page is exactly `--size` pixels. Time them from the scene clock, not timers (setTimeout and CSS animations don't follow rendered time):
+  ```ts
+  const title = Object.assign(document.createElement('div'), { textContent: 'Step 1: sand' })
+  Object.assign(title.style, { position: 'fixed', left: '48px', bottom: '48px', font: '700 40px system-ui', color: '#fff' })
+  document.body.append(title)
+  const fade = keyframes(app.time, [[0, 0], [0.5, 1], [3, 1], [3.5, 0]])
+  effect(() => (title.style.opacity = String(fade())))   // re-runs as time moves
+  ```
 - Options: `--start <s>` (play this far before recording), `--quality high | medium | draft`, `--ffmpeg <path>` (needs libx264 or libopenh264). No audio is recorded.
 - Before a long render, check frames with `lucent check scene.ts --play --at 0,2,4` (same timing as the render).
 
@@ -455,6 +480,17 @@ engine.stop(); audio.volume = 0.5; audio.muted = true
 - Sounds asked for before the first click or key press are skipped; loops start as soon as audio is allowed.
 
 ## Recipes
+
+Particles (sparks, sand, bubbles, snow, smoke puffs): `instanced` with each particle's age worked out from time, so it's deterministic and loops without bookkeeping:
+```ts
+const r = rng(3), seeds = Array.from({ length: 300 }, () => ({ d: r(), x: r.range(-0.2, 0.2), z: r.range(-0.2, 0.2), v: r.range(1.5, 2.5) }))
+const life = 1.6
+app.add(instanced({ geometry: sphere(0.02), material: looks.glow('#ffb347', 2), count: seeds.length,
+  each: (i, { time }) => {
+    const s = seeds[i], age = (time + s.d * life) % life, k = age / life            // 0 → 1 over its life
+    return { position: [s.x * (1 + 3 * k), s.v * age - 2 * age * age, s.z * (1 + 3 * k)], scale: 1 - k }   // up, falling back, shrinking
+  } }))
+```
 
 Car on a road with a chase camera that swings to the side:
 ```ts

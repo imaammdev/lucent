@@ -5,7 +5,7 @@ import type { ColorInput } from './math/color.js';
 import { Color } from './math/color.js';
 import type { Quat } from './math/quat.js';
 import type { Vec3 } from './math/vec3.js';
-import { bind, type MaybeReactive } from './reactive.js';
+import { bind, read, type MaybeReactive } from './reactive.js';
 import { Group, Node, type FrameCallback } from './scene/node.js';
 import { InstancedMesh, Mesh, type PointerHandler } from './scene/objects.js';
 import { DirectionalLight, PointLight, RectAreaLight, SpotLight, kelvin, type Light } from './scene/lights.js';
@@ -41,8 +41,10 @@ function applyNodeProps<T extends Node>(n: T, p: NodeProps<T>): T {
 }
 
 export interface MeshProps extends NodeProps<Mesh> {
-  geometry: Geometry;
-  material?: Material;
+  /** A shape, or a getter/signal to swap shapes over time (for a smooth blend between shapes use morph()). */
+  geometry: R<Geometry>;
+  /** A material, or a getter/signal to swap materials over time. */
+  material?: R<Material>;
   castShadow?: boolean;
   receiveShadow?: boolean;
   renderOrder?: number;
@@ -56,7 +58,10 @@ let defaultMaterial: StandardMaterial | null = null;
 
 /** A mesh. Every prop can be a value, a signal, or a getter. */
 export function mesh(p: MeshProps): Mesh {
-  const m = new Mesh(p.geometry, p.material ?? (defaultMaterial ??= new StandardMaterial({ color: '#e8e6e1', roughness: 0.4 })));
+  const fallback = () => (defaultMaterial ??= new StandardMaterial({ color: '#e8e6e1', roughness: 0.4 }));
+  const m = new Mesh(read(p.geometry), (p.material !== undefined ? read(p.material) : undefined) ?? fallback());
+  m.own(bind(p.geometry, (g) => (m.geometry = g)));
+  if (p.material !== undefined) m.own(bind(p.material, (mat) => (m.material = mat ?? fallback())));
   if (p.castShadow !== undefined) m.castShadow = p.castShadow;
   if (p.receiveShadow !== undefined) m.receiveShadow = p.receiveShadow;
   if (p.renderOrder !== undefined) m.renderOrder = p.renderOrder;
@@ -81,11 +86,13 @@ export interface InstanceData {
   color?: ColorInput;
 }
 
-export interface InstancedProps extends Omit<MeshProps, 'onFrame' | 'ref'> {
+export interface InstancedProps extends Omit<MeshProps, 'onFrame' | 'ref' | 'geometry' | 'material'> {
+  geometry: Geometry;
+  material?: Material;
   count: number;
-  /** Describe instance i. Called once at creation, and every frame if `animate` is true. */
+  /** Describe instance i. Called once at creation, and every frame if `animate` is on. */
   each: (i: number, info: { time: number; dt: number }) => InstanceData;
-  /** Re-run `each` every frame. */
+  /** Re-run `each` every frame. Default: on when `each` takes the second `{ time }` argument, off when it only takes `i`. */
   animate?: boolean;
   onFrame?: FrameCallback<InstancedMesh>;
   ref?: (node: InstancedMesh) => void;
@@ -102,6 +109,7 @@ export function instanced(p: InstancedProps): InstancedMesh {
     }
   };
   apply(0, 0);
+  const animate = p.animate ?? p.each.length >= 2;
   if (p.castShadow !== undefined) m.castShadow = p.castShadow;
   if (p.receiveShadow !== undefined) m.receiveShadow = p.receiveShadow;
   m.onClick = p.onClick ?? null;
@@ -110,7 +118,7 @@ export function instanced(p: InstancedProps): InstancedMesh {
   m.onPointerMove = p.onPointerMove ?? null;
   const user = p.onFrame;
   const onFrame: FrameCallback<InstancedMesh> = (self, info) => {
-    if (p.animate) apply(info.time, info.dt);
+    if (animate) apply(info.time, info.dt);
     user?.(self, info);
   };
   const { onFrame: _o, ref, ...rest } = p;

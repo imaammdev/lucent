@@ -8,3 +8,5 @@ export * from './sweep.js';
 export * from './blob.js';
 export { surfaceLine, type SurfaceLineOptions } from './surface-line.js';
 export { surfaceCaster, sideRay, type SurfaceHit, type ViewSide } from './hit.js';
+export * from './building.js';
+export { morph } from './morph.js';

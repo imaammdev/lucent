@@ -212,6 +212,7 @@ try {
                 if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
                 app.step(1 / 60);
               }
+              if (app.time.value === 0) app.seek(0);   // nothing stepped yet: draw frame 0 with the scene in it
               await app.renderer.device.queue.onSubmittedWorkDone();
             }, { t, keys: o.keys });
           } else await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);

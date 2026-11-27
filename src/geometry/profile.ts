@@ -98,26 +98,38 @@ export function triangulate(pts: readonly Pt[]): number[] {
   if (area2(pts) < 0) idx.reverse();
   const out: number[] = [];
   const cross = (a: Pt, b: Pt, c: Pt) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  const inside = (p: Pt, a: Pt, b: Pt, c: Pt) => cross(a, b, p) > 1e-12 && cross(b, c, p) > 1e-12 && cross(c, a, p) > 1e-12;
+  const same = (p: Pt, q: Pt) => p[0] === q[0] && p[1] === q[1];
+  // Strict: a point must be inside the ear. Touching: also on its edges, which catches the zero-width bridges
+  // that join holes (their points repeat, so exact copies of the ear's corners don't count).
+  const strict = (p: Pt, a: Pt, b: Pt, c: Pt) => cross(a, b, p) > 1e-12 && cross(b, c, p) > 1e-12 && cross(c, a, p) > 1e-12;
+  const touching = (p: Pt, a: Pt, b: Pt, c: Pt) => !same(p, a) && !same(p, b) && !same(p, c) && cross(a, b, p) >= -1e-12 && cross(b, c, p) >= -1e-12 && cross(c, a, p) >= -1e-12;
   let guard = 0;
   while (idx.length > 3 && guard++ < n * n) {
     let clipped = false;
-    for (let i = 0; i < idx.length; i++) {
-      const i0 = idx[(i + idx.length - 1) % idx.length], i1 = idx[i], i2 = idx[(i + 1) % idx.length];
-      const a = pts[i0], b = pts[i1], c = pts[i2];
-      if (cross(a, b, c) <= 1e-12) continue; // reflex or degenerate corner
-      let ear = true;
-      for (const j of idx) {
-        if (j === i0 || j === i1 || j === i2) continue;
-        if (inside(pts[j], a, b, c)) { ear = false; break; }
+    for (const inside of [touching, strict]) {
+      for (let i = 0; i < idx.length; i++) {
+        const i0 = idx[(i + idx.length - 1) % idx.length], i1 = idx[i], i2 = idx[(i + 1) % idx.length];
+        const a = pts[i0], b = pts[i1], c = pts[i2];
+        if (cross(a, b, c) <= 1e-12) continue; // reflex or degenerate corner
+        let ear = true;
+        for (const j of idx) {
+          if (j === i0 || j === i1 || j === i2) continue;
+          if (inside(pts[j], a, b, c)) { ear = false; break; }
+        }
+        if (!ear) continue;
+        out.push(i0, i1, i2);
+        idx.splice(i, 1);
+        clipped = true;
+        break;
       }
-      if (!ear) continue;
-      out.push(i0, i1, i2);
-      idx.splice(i, 1);
-      clipped = true;
-      break;
+      if (clipped) break;
     }
-    if (!clipped) break; // self-intersecting outline: give up on the rest rather than loop
+    if (!clipped) {
+      // Only flat (collinear) corners left, or a self-intersecting outline: drop one flat corner and go on.
+      const flat = idx.findIndex((_, i) => Math.abs(cross(pts[idx[(i + idx.length - 1) % idx.length]], pts[idx[i]], pts[idx[(i + 1) % idx.length]])) <= 1e-12);
+      if (flat < 0) break;
+      idx.splice(flat, 1);
+    }
   }
   if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
   return out;

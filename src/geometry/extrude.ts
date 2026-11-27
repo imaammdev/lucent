@@ -31,41 +31,46 @@ export function rect(width: number, height: number, center: Pt = [0, 0], corners
   return corners > 0 ? filletOutline(pts, corners) : pts;
 }
 
-/** Join holes into the outline with zero-width bridges, so one ear-clipping pass fills the cap (earcut's method). */
+/**
+ * Join holes into the outline with zero-width bridges, so one ear-clipping pass fills the cap. Each hole (rightmost
+ * first) is bridged from its rightmost point to the nearest outline point it can see: a bridge must not cross any
+ * edge of the outline, of holes already joined or of holes still to come, and must leave into the material.
+ * Side-by-side windows, openings touching each other's lines and holes level with outline corners all work.
+ */
 function bridgeHoles(outer: Pt[], holes: Pt[][]): Pt[] {
   let poly = outer.slice();
-  const sorted = holes.map((h) => ({ h, mx: Math.max(...h.map((p) => p[0])) })).sort((a, b) => b.mx - a.mx);
   const cross = (a: Pt, b: Pt, c: Pt) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  for (const { h } of sorted) {
-    const mi = h.reduce((best, p, i) => (p[0] > h[best][0] ? i : best), 0), M = h[mi];
-    // Cast a ray from M toward +x; find the nearest outline edge it crosses.
-    let bestX = Infinity, bestEdge = -1;
+  const same = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) < 1e-12 && Math.abs(a[1] - b[1]) < 1e-12;
+  // Proper crossing, or touching in the middle of the segment (a bridge must not graze another corner either).
+  const blocks = (m: Pt, q: Pt, a: Pt, b: Pt) => {
+    if (same(a, m) || same(a, q) || same(b, m) || same(b, q)) return false;
+    const d1 = cross(m, q, a), d2 = cross(m, q, b), d3 = cross(a, b, m), d4 = cross(a, b, q);
+    const eps = 1e-12 * (1 + Math.hypot(q[0] - m[0], q[1] - m[1]) ** 2);
+    if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) return true;
+    const onSeg = (p: Pt, d: number) => Math.abs(d) <= eps && (p[0] - m[0]) * (q[0] - p[0]) + (p[1] - m[1]) * (q[1] - p[1]) > 0;
+    return onSeg(a, d1) || onSeg(b, d2);
+  };
+  const sorted = holes.map((h) => ({ h, mx: Math.max(...h.map((p) => p[0])) })).sort((a, b) => b.mx - a.mx);
+  sorted.forEach(({ h }, k) => {
+    const mi = h.reduce((best, p, i) => (p[0] > h[best][0] || (p[0] === h[best][0] && p[1] < h[best][1]) ? i : best), 0), M = h[mi];
+    const later = sorted.slice(k).map((s) => s.h);
+    let pi = -1, bestD = Infinity;
     for (let i = 0; i < poly.length; i++) {
-      const a = poly[i], b = poly[(i + 1) % poly.length];
-      if ((a[1] > M[1]) === (b[1] > M[1]) && !(a[1] === M[1] || b[1] === M[1])) continue;
-      if (a[1] === b[1]) continue;
-      const t = (M[1] - a[1]) / (b[1] - a[1]);
-      if (t < 0 || t > 1) continue;
-      const x = a[0] + t * (b[0] - a[0]);
-      if (x >= M[0] - 1e-12 && x < bestX) { bestX = x; bestEdge = i; }
+      const q = poly[i], d = (q[0] - M[0]) ** 2 + (q[1] - M[1]) ** 2;
+      if (d >= bestD) continue;
+      // The bridge must leave q into the material (inside the corner's angle).
+      const prev = poly[(i + poly.length - 1) % poly.length], next = poly[(i + 1) % poly.length];
+      const inCorner = cross(prev, q, next) >= 0 ? cross(prev, q, M) > 0 && cross(q, next, M) > 0 : cross(prev, q, M) > 0 || cross(q, next, M) > 0;
+      if (!inCorner) continue;
+      let clear = true;
+      for (let j = 0; j < poly.length && clear; j++) if (blocks(M, q, poly[j], poly[(j + 1) % poly.length])) clear = false;
+      for (const o of later) for (let j = 0; j < o.length && clear; j++) if (blocks(M, q, o[j], o[(j + 1) % o.length])) clear = false;
+      if (clear) { bestD = d; pi = i; }
     }
-    if (bestEdge < 0) throw new Error('[lucent] extrude: a hole is not inside the outline.');
-    const a = poly[bestEdge], b = poly[(bestEdge + 1) % poly.length];
-    let pi = a[0] > b[0] ? bestEdge : (bestEdge + 1) % poly.length;
-    // If other outline points sit inside the triangle (M, hit, P), bridge to the one closest in angle instead.
-    const I: Pt = [bestX, M[1]], P = poly[pi];
-    let bestAng = Infinity;
-    for (let i = 0; i < poly.length; i++) {
-      const q = poly[i];
-      if (q === P || q[0] < M[0]) continue;
-      const inside = cross(M, I, q) * cross(M, I, P) >= 0 && cross(I, P, q) * cross(I, P, M) >= 0 && cross(P, M, q) * cross(P, M, I) >= 0;
-      if (!inside) continue;
-      const ang = Math.abs(Math.atan2(q[1] - M[1], q[0] - M[0]));
-      if (ang < bestAng) { bestAng = ang; pi = i; }
-    }
+    if (pi < 0) throw new Error('[lucent] extrude: a hole is not inside the outline, or holes overlap each other or the outline edge. Keep every hole strictly inside, with a gap between holes.');
     const hole = [...h.slice(mi), ...h.slice(0, mi)];
     poly = [...poly.slice(0, pi + 1), ...hole, hole[0], poly[pi], ...poly.slice(pi + 1)];
-  }
+  });
   return poly;
 }
 

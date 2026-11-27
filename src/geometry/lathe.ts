@@ -12,6 +12,8 @@ export interface LatheOptions {
   crease?: number;
   /** Close the ends that don't reach the axis with flat discs. Default true. */
   caps?: boolean;
+  /** With `smooth`, how many points the curve is sampled into (default: one per centimetre of outline). */
+  samples?: number;
 }
 
 /**
@@ -35,7 +37,7 @@ export function lathe(points: readonly Pt[], options: LatheOptions = {}): Geomet
   }
   if (options.smooth && prof.length > 2) {
     const c = path(prof.map(([r, y]) => [r, y, 0]));
-    prof = c.sample(Math.max(16, Math.ceil(c.length / 0.01) + 1)).map(([r, y]) => [Math.max(0, r), y]);
+    prof = c.sample(options.samples ? Math.max(3, Math.round(options.samples)) : Math.max(16, Math.ceil(c.length / 0.01) + 1)).map(([r, y]) => [Math.max(0, r), y]);
     prof[0] = [points[0][0], points[0][1]];
     prof[prof.length - 1] = [points[points.length - 1][0], points[points.length - 1][1]];
   }
@@ -96,5 +98,6 @@ export function lathe(points: readonly Pt[], options: LatheOptions = {}): Geomet
     capEnd(prof[0], prof[0][1] <= prof[prof.length - 1][1]);
     capEnd(prof[prof.length - 1], prof[prof.length - 1][1] < prof[0][1]);
   }
-  return makeGeometry(pos, nrm, idx, uv);
+  // Remember the recipe, so morph() can rebuild lathes with matching layouts.
+  return Object.assign(makeGeometry(pos, nrm, idx, uv), { latheSource: { points, options } });
 }
