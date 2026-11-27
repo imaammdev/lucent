@@ -110,6 +110,10 @@ export class Motion {
   /** What's held now, if anything. */
   get holding(): Node | null { return this.held?.node ?? null; }
 
+  /** Skip the blend this frame: posture, crouch and reaches jump straight to where they're going (after a camera cut). */
+  snap() { this.snapNext = true; }
+  private snapNext = false;
+
   /** Stop driving the joints (they keep their last pose). */
   stop() { this.stopped = true; }
 
@@ -195,7 +199,9 @@ export class Motion {
     dt = Math.min(dt, 0.1);
     this.time += dt;
     const t = this.time, L = this.legLength, w = this.weights, energy = this.o.energy ?? 1;
-    const k = (rate: number) => 1 - Math.exp(-dt * rate);
+    const snapping = this.snapNext;
+    this.snapNext = false;
+    const k = (rate: number) => (snapping ? 1 : 1 - Math.exp(-dt * rate));
     // Smoothed inputs.
     this.speed += (Math.max(0, read(this.o.speed ?? 0)) - this.speed) * k(8);
     const vn = this.speed / L;                                    // leg lengths per second

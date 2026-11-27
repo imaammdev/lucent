@@ -296,6 +296,7 @@ Postures (whole body, blending smoothly over ~0.5 s; set by option or live):
 ```ts
 const moves = motion(hiker, { speed: () => speed, posture: () => (t() < 10 ? 'stand' : 'lie'), sleep: () => t() > 12, shiver: () => cold })
 moves.posture = 'crawl'           // or set it directly; null goes back to the option
+moves.snap()                      // after a camera cut: skip the blend, be in the new posture at once
 ```
 - `'sit'` on the ground, legs forward; `'hug'` sitting with knees drawn up and arms round them (cold, waiting); `'kneel'`; `'crawl'` on hands and knees: hands planted, and it crawls with a matching gait when `speed` > 0 (about 0.3–0.5 m/s); `'lie'` on the back. `sleep: true` closes the eyes; `shiver` 0..1 trembles.
 - Where the body goes: the hips stay over the character's position. Lying, the head points toward its back and the feet toward where it was facing, so to lie along a direction, face the feet that way. To lie down somewhere, walk there, turn, then switch to 'sit' and then 'lie' (each ~0.6 s) for a natural sit-then-lie-back.
