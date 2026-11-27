@@ -190,7 +190,7 @@ export function shots(app: App, list: readonly Shot[], options: ShotOptions = {}
 
 export interface DepthOfFieldOptions {
   /** What's sharp: a node or point (the focus follows it), a distance in metres from the camera, or a getter of either. */
-  focus: Place | number | (() => number);
+  focus: Vec3 | Node | number | (() => Vec3 | Node | number);
   /** How strong the blur is away from focus, 0..1. 0.3 is subtle, 0.6 cinematic, 1 a macro look. Default 0.5. Can be a getter (a focus pull). */
   blur?: number | (() => number);
   /** Depth of the sharp zone around the focus, metres. Default 0.6. */
