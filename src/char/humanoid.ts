@@ -68,6 +68,8 @@ export interface Humanoid {
   face(options?: { iris?: ColorInput; eye?: ColorInput; pupil?: ColorInput; lid?: ColorInput; brows?: ColorInput | false; nose?: ColorInput | false; mouth?: ColorInput | false; smile?: number; blush?: boolean | ColorInput; size?: number }): Record<string, PartSpec>;
   /** A hairstyle part to add to `parts`: 'short', 'spiky', 'bob', 'long', 'ponytail', 'curly' or 'bald'. */
   hair(style?: 'short' | 'spiky' | 'bob' | 'long' | 'ponytail' | 'curly' | 'bald', color?: ColorInput): Record<string, PartSpec>;
+  /** A hood up over the head (rain jacket, hoodie, parka) with the face showing, and drawstrings; use it instead of hair, or with a fringe: `...rig.hood('#f08a1c')`. */
+  hood(color?: ColorInput, options?: { strings?: ColorInput | false }): Record<string, PartSpec>;
   /** Proportion numbers used, metres. */
   size: { height: number; headRadius: number; legLength: number; armLength: number };
   /**
@@ -254,6 +256,22 @@ export function humanoid(options: HumanoidOptions = {}): Humanoid {
       const blush = o.blush ?? !realistic;
       if (blush) face.cheekLeft = { parent: 'head', outline: false, shape: sphere(r * 0.13, 24, 12), material: { color: blush === true ? '#f59a92' : blush, roughness: 0.85 }, position: onHead(r * 0.52, hc[1] - r * 0.2, r * 0.045), shapeScale: [1, 0.6, 0.35], mirror: 'x' };
       return face;
+    },
+    hood: (color: ColorInput = c.top ?? '#f08a1c', options: { strings?: ColorInput | false } = {}): Record<string, PartSpec> => {
+      const r = headR, hc: Vec3 = [at.head[0], at.head[1] - neckTop, at.head[2]];
+      const P = (x: number, y: number, z: number): Vec3 => [hc[0] + x * r, hc[1] + y * r, hc[2] + z * r];
+      const shell = blob([
+        { ellipsoid: P(0, 0.1, -0.14), radii: [r * 1.2, r * 1.18, r * 1.18] },
+        { capsule: [P(0, -0.55, -0.45), P(0, -1.25, -0.5)], radius: [r * 0.95, r * 1.05] },       // falls to the shoulders behind
+        { ellipsoid: P(0, -0.12, 0.95), radii: [r * 0.78, r * 0.98, r * 0.85], subtract: true, smooth: r * 0.08 },   // the face opening
+        { ellipsoid: P(0, -1.3, 0.35), radii: [r * 0.7, r * 0.55, r * 0.7], subtract: true, smooth: r * 0.05 },      // room for the chin
+      ], { smooth: r * 0.14, detail: r * 0.04 });
+      const parts: Record<string, PartSpec> = { hood: { parent: 'head', shape: shell, material: { color, roughness: 0.62 } } };
+      if (options.strings !== false) {
+        const sc = options.strings ?? '#f2efe6';
+        parts.hoodString = { parent: 'head', outline: false, shape: blob([{ capsule: [[0, 0, 0], [r * -0.02, -r * 0.7, r * 0.08]], radius: r * 0.028 }, { sphere: [r * -0.02, -r * 0.72, r * 0.08], radius: r * 0.05 }], { detail: r * 0.01 }), material: { color: sc, roughness: 0.7 }, position: P(0.36, -1.12, 0.5), mirror: 'x' };
+      }
+      return parts;
     },
     hair: (style = 'short', color = c.hair ?? '#3b2a20'): Record<string, PartSpec> => {
       if (style === 'bald') return {};

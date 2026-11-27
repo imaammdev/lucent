@@ -118,3 +118,29 @@ describe('motion: reach, hold, crouch', () => {
     expect(Math.abs(ankle[1] - 0.07)).toBeLessThan(0.08);
   });
 });
+
+describe('postures', () => {
+  const make = () => { const rig = humanoid({ height: 1.7 }); return { rig, m: model({ parts: { ...rig.parts, ...rig.face(), ...rig.hood() } }) }; };
+  const worldY = (m: ReturnType<typeof model>, part: string) => { m.updateWorld(); return m.parts[part].worldMatrix[13]; };
+  it('lie: the head comes down near the ground, behind where it faced', () => {
+    const { m } = make(); motion(m, { posture: 'lie', sleep: true }); run(m, 3);
+    expect(worldY(m, 'head')).toBeLessThan(0.35);
+    m.updateWorld(); expect(m.parts.head.worldMatrix[14]).toBeLessThan(-0.6);
+    expect(m.joints.lidLeft.value).toBeGreaterThan(140);
+  });
+  it('sit and hug lower the hips; kneel keeps the head higher than sitting', () => {
+    const heads: Record<string, number> = {};
+    for (const p of ['stand', 'sit', 'hug', 'kneel', 'crawl'] as const) { const { m } = make(); motion(m, { posture: p }); run(m, 3); heads[p] = worldY(m, 'head'); }
+    expect(heads.sit).toBeLessThan(heads.stand - 0.5);
+    expect(heads.hug).toBeLessThan(heads.stand - 0.6);
+    expect(heads.kneel).toBeGreaterThan(heads.sit);
+    expect(heads.crawl).toBeLessThan(heads.kneel);
+  }, 60000);
+  it('crawl: the hands reach the ground', () => {
+    const { m } = make(); motion(m, { posture: 'crawl' }); run(m, 3);
+    expect(worldY(m, 'handLeft')).toBeLessThan(0.2);
+  });
+  it('hood adds a hood and strings on the head', () => {
+    const { m } = make(); expect(m.parts.hood).toBeTruthy(); expect(m.parts.hoodStringLeft ?? m.parts.hoodString).toBeTruthy();
+  });
+});

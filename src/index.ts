@@ -33,7 +33,7 @@ export * from './anim/index.js';
 export { input, Input, DEFAULT_BINDINGS, type Bindings, type InputOptions } from './game/input.js';
 export { weather, type Weather, type WeatherOptions } from './fx/weather.js';
 export { humanoid, type Humanoid, type HumanoidOptions, type HumanoidStyle, type Landmarks } from './char/humanoid.js';
-export { motion, Motion, type MotionOptions, type Gesture } from './char/motion.js';
+export { motion, Motion, type MotionOptions, type Gesture, type Posture } from './char/motion.js';
 export { sound, synth, Sound, SYNTHS, type SynthName, type PlayOptions, type LoopOptions, type Loop } from './game/sound.js';
 export { physics, World, Body, Character, type BodyOptions, type CharacterOptions, type WorldOptions, type Hit as PhysicsHit, type ShapeKind } from './game/physics.js';
 export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, type MaterialRef, type Axis, type SkinSpec } from './model/model.js';

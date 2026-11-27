@@ -292,6 +292,15 @@ moves.hold(door, { hand: 'both', width: 0.8 })   // carried in front with both h
 moves.release()                   // let go: it stays where it is; move it into its final place yourself (snap or tween)
 moves.gesture = 'hammer'          // hammering with the right arm (hold a hammer in that hand)
 ```
+Postures (whole body, blending smoothly over ~0.5 s; set by option or live):
+```ts
+const moves = motion(hiker, { speed: () => speed, posture: () => (t() < 10 ? 'stand' : 'lie'), sleep: () => t() > 12, shiver: () => cold })
+moves.posture = 'crawl'           // or set it directly; null goes back to the option
+```
+- `'sit'` on the ground, legs forward; `'hug'` sitting with knees drawn up and arms round them (cold, waiting); `'kneel'`; `'crawl'` on hands and knees: hands planted, and it crawls with a matching gait when `speed` > 0 (about 0.3–0.5 m/s); `'lie'` on the back. `sleep: true` closes the eyes; `shiver` 0..1 trembles.
+- Where the body goes: the hips stay over the character's position. Lying, the head points toward its back and the feet toward where it was facing, so to lie along a direction, face the feet that way. To lie down somewhere, walk there, turn, then switch to 'sit' and then 'lie' (each ~0.6 s) for a natural sit-then-lie-back.
+- Postures need room: lying is ~0.25 m tall, sitting ~1 m, crawling ~0.75 m. Keep roofs and shelters above that, or the body pokes through.
+- Hooded jackets and rain gear: `...rig.hood('#f08a1c')` instead of hair: a hood up round the face, with drawstrings (`rig.hood(color, { strings: false })` without).
 - Typical job loop, all driven by time so videos render the same: walk to the pile (`speed` from your path), `crouch` + `reachRight` to the pile, `hold(item)`, turn, `reachRight` to where it goes (crouch for low places), `release()`, then show the item fixed there. Each step a fraction of a second; a whole pick-and-place cycle ~1.5–2 s reads naturally.
 - Reach targets must be in front of or beside the body on the hand's own side (a hand can't cross in front of the other shoulder) and within arm's length (~0.33 × height from the shoulder); farther targets get the arm stretched toward them. Climbing a ladder: move the character up with your path and alternate `reachLeft`/`reachRight` to the rung above, with a little `crouch` bobbing.
 - For many repeated placements (laying hundreds of bricks), show a few in real time, then a time-lapse: place the rest from a schedule (`instanced` with each item's time) while the character walks along the work reaching at it.

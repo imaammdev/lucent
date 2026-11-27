@@ -8,6 +8,14 @@ import type { Model } from '../model/model.js';
 import type { Node } from '../scene/node.js';
 
 export type Gesture = 'wave' | 'cheer' | 'point' | 'hammer';
+/**
+ * Whole-body postures. 'sit' on the ground, legs forward; 'hug' sitting with knees drawn up and arms round them
+ * (cold, waiting); 'kneel'; 'crawl' on hands and knees (moves with `speed`); 'lie' on the back, head toward the
+ * back (feet where it was facing), the hips staying over the character's position.
+ */
+export type Posture = 'stand' | 'sit' | 'hug' | 'kneel' | 'crawl' | 'lie';
+
+interface PostureTarget { hipsY: number; hipsRot: Vec3; joints: Record<string, number>; arms?: [number, number, number] }
 
 type Target = Vec3 | Node;
 export interface HoldOptions {
@@ -32,6 +40,12 @@ export interface MotionOptions {
   energy?: number;
   /** Bend down: 0 stands, 1 is a full squat (knees bent, back leaning). For picking things up and working low. */
   crouch?: MaybeReactive<number>;
+  /** Body posture: 'stand' (default), 'sit', 'hug', 'kneel', 'crawl', 'lie'. Changes blend smoothly over about half a second. */
+  posture?: MaybeReactive<Posture>;
+  /** Eyes closed (asleep, resting). */
+  sleep?: MaybeReactive<boolean>;
+  /** Shivering with cold, 0..1. */
+  shiver?: MaybeReactive<number>;
 }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -55,6 +69,9 @@ export class Motion {
   private time = 0;
   private nextBlink = 1.2;
   private crouchW = 0;
+  private postureW: Record<string, number> = {};
+  /** Set the posture directly (overrides the `posture` option): `moves.posture = 'sit'`. */
+  posture: Posture | null = null;
   private head = { yaw: 0, pitch: 0 };
   private hipsBase: Vec3;
   private legLength: number;
@@ -140,6 +157,21 @@ export class Motion {
     return [wrap(shoulder) * deg, (phi - base) * deg, fore * deg];
   }
 
+  private postureTarget(p: Posture): PostureTarget | null {
+    const L = this.legLength, D = Math.PI / 180;
+    const lt = Math.hypot(...(this.model.parts.shinLeft?.position ?? [0, L / 2, 0])), ls = Math.hypot(...(this.model.parts.footLeft?.position ?? [0, L / 2, 0]));
+    const legs = (thigh: number, shin: number, foot: number) => ({ thighLeft: thigh, thighRight: thigh, shinLeft: shin, shinRight: shin, footLeft: foot, footRight: foot });
+    switch (p) {
+      case 'sit': return { hipsY: L * 0.16, hipsRot: [-8 * D, 0, 0], joints: { ...legs(-84, 10, -12), spine: 6, chest: 0 }, arms: [-30, -20, -30] };
+      case 'hug': return { hipsY: L * 0.15, hipsRot: [-22 * D, 0, 0], joints: { ...legs(-100, 148, 35), spine: 40, chest: 0, head: 12 }, arms: [-62, 2, -100] };
+      case 'kneel': return { hipsY: lt + L * 0.03, hipsRot: [0, 0, 0], joints: { ...legs(0, 92, 45), spine: 6 }, arms: undefined };
+      case 'crawl': return { hipsY: lt + L * 0.04, hipsRot: [72 * D, 0, 0], joints: { ...legs(-72, 92, 30), spine: 0, chest: 0, head: -35 } };
+      case 'lie': return { hipsY: L * 0.11, hipsRot: [-90 * D, 0, 0], joints: { ...legs(0, 5, -15), spine: 0, chest: 0, head: 4 }, arms: [4, -24, -12] };
+      default: return null;
+    }
+    void ls;
+  }
+
   /** Put the held node at the hand(s), facing the way the character faces. */
   private placeHeld() {
     const h = this.held;
@@ -172,7 +204,11 @@ export class Motion {
     w.air += ((read(this.o.airborne ?? false) ? 1 : 0) - w.air) * k(12);
     if (this.gestureUntil >= 0 && t > this.gestureUntil) { this.gesture = null; this.gestureUntil = -1; }
     w.gesture += ((this.gesture ? 1 : 0) - w.gesture) * k(7);
-    const walk = w.walk * (1 - w.air), run = w.run, air = w.air;
+    // Postures: each blends in and out on its own weight.
+    const want = this.posture ?? read(this.o.posture ?? 'stand');
+    for (const p of ['sit', 'hug', 'kneel', 'crawl', 'lie'] as Posture[]) this.postureW[p] = (this.postureW[p] ?? 0) + ((want === p ? 1 : 0) - (this.postureW[p] ?? 0)) * k(5);
+    const down = Math.min(1, Object.values(this.postureW).reduce((a, b) => a + b, 0));
+    const walk = w.walk * (1 - w.air) * (1 - down), run = w.run * (1 - down), air = w.air * (1 - down);
 
     // Stride: one cycle is two steps; longer steps when running, so the feet keep pace with the ground.
     const step = L * (0.62 + 0.5 * run);
@@ -214,6 +250,34 @@ export class Motion {
     if (hips) hips.position = [this.hipsBase[0], this.hipsBase[1] - bob - air * L * 0.04 - crouchDrop, this.hipsBase[2]];
     this.set('spine', (3 + 11 * run) * walk + idle * energy * 1.5 * Math.sin(t * 1.7) + air * -6 + 32 * c);
     this.set('chest', 7 * walk * s + idle * energy * 2.5 * Math.sin(t * 0.6));
+    // Blend in the posture(s): joints, and the hips lowered and turned (lying, crawling).
+    const shiver = Math.max(0, Math.min(1, read(this.o.shiver ?? 0)));
+    let hipsRot: Vec3 = [0, 0, 0];
+    const armsPose: { w: number; a: [number, number, number] }[] = [];
+    let crawlW = 0, hugW = 0;
+    for (const [name, pw] of Object.entries(this.postureW)) {
+      if (pw < 1e-3) continue;
+      const P = this.postureTarget(name as Posture);
+      if (!P) continue;
+      for (const [j, v] of Object.entries(P.joints)) {
+        let target = v;
+        if (name === 'crawl' && j.startsWith('thigh')) target += 14 * Math.sin(this.phase + (j.endsWith('Left') ? 0 : Math.PI)) * smooth(0.02, 0.3, this.speed);
+        if (name === 'lie' && j === 'chest') target += 1.2 * Math.sin(t * 1.4);   // breathing
+        this.set(j, (this.model.joints[j]?.value ?? 0) * (1 - pw) + target * pw);
+      }
+      if (hips) hips.position = [hips.position[0], hips.position[1] * (1 - pw) + P.hipsY * pw, hips.position[2]];
+      hipsRot = [hipsRot[0] + P.hipsRot[0] * pw, hipsRot[1] + P.hipsRot[1] * pw, hipsRot[2] + P.hipsRot[2] * pw];
+      if (P.arms) armsPose.push({ w: pw, a: P.arms });
+      if (name === 'crawl') crawlW = pw;
+      if (name === 'hug') hugW = pw;
+    }
+    if (shiver > 0) {
+      this.set('chest', (this.model.joints.chest?.value ?? 0) + shiver * 2.5 * Math.sin(t * 43));
+      hipsRot = [hipsRot[0], hipsRot[1], hipsRot[2] + shiver * 0.012 * Math.sin(t * 37)];
+    }
+    if (hips) { hips.quaternion = null; hips.rotation = hipsRot; }
+    // Crawling: the stride comes from the hands and knees, a shorter step.
+    if (crawlW > 0.01) this.phase += (this.speed / (2 * L * 0.32)) * Math.PI * 2 * dt * crawlW - (this.speed / (2 * step)) * Math.PI * 2 * dt * crawlW;
 
     // Arms: swing against the legs, bend more when running; rest close to the body when idle.
     const arms = (side: 1 | -1) => {
@@ -223,6 +287,33 @@ export class Motion {
       let shoulder = swingArm * (1 - air) + air * -25 + idle * energy * 2 * Math.sin(t * 1.7 + side);
       let upper = -28 + 8 * run + air * 55 + idle * energy * 1.5 * Math.sin(t * 1.2 + side);
       let fore = -(10 + 25 * walk + 55 * run) * (1 - air) + air * -50;
+      for (const { w: pw, a } of armsPose) { shoulder += (a[0] - shoulder) * pw; upper += (a[1] - upper) * pw; fore += (a[2] - fore) * pw; }
+      if (shiver > 0) { shoulder += shiver * 3 * Math.sin(t * 41 + side); fore += shiver * 4 * Math.sin(t * 47 + side); }
+      if (hugW > 0.01) {
+        // Arms round the knees: each hand on the front of its knee, a little toward the middle.
+        this.model.updateWorld();
+        const kn = this.model.parts[`shin${name}`], other = this.model.parts[`shin${side > 0 ? 'Right' : 'Left'}`];
+        if (kn && other) {
+          const a = m4.transformPoint(kn.worldMatrix, [0, 0, 0]), b = m4.transformPoint(other.worldMatrix, [0, 0, 0]), wm = this.model.worldMatrix;
+          const fl = Math.hypot(wm[8], wm[9], wm[10]) || 1, f: Vec3 = [wm[8] / fl, wm[9] / fl, wm[10] / fl];
+          const tgt: Vec3 = [a[0] * 0.8 + b[0] * 0.2 + f[0] * 0.07 * L, a[1] - 0.06 * L, a[2] * 0.8 + b[2] * 0.2 + f[2] * 0.07 * L];
+          const ik = this.solveArm(side > 0 ? 'left' : 'right', tgt);
+          if (ik) { shoulder += (ik[0] - shoulder) * hugW; upper += (ik[1] - upper) * hugW; fore += (ik[2] - fore) * hugW; }
+        }
+      }
+      if (crawlW > 0.01) {
+        // Hands planted on the ground under the shoulders, stepping with the opposite knee.
+        const sp = this.model.parts[`shoulder${name}`];
+        if (sp) {
+          const wm = this.model.worldMatrix, sw = m4.transformPoint(sp.worldMatrix, [0, 0, 0]);
+          const fwd: Vec3 = [wm[8], wm[9], wm[10]], fl = Math.hypot(...fwd) || 1;
+          const gait = 0.08 * L * Math.sin(this.phase + (side > 0 ? Math.PI : 0)) * smooth(0.02, 0.3, this.speed);
+          const lift = 0.05 * L * Math.max(0, Math.cos(this.phase + (side > 0 ? Math.PI : 0))) * smooth(0.02, 0.3, this.speed);
+          const ground: Vec3 = [sw[0] + (fwd[0] / fl) * (0.06 * L + gait), wm[13] + 0.02 * L + lift, sw[2] + (fwd[2] / fl) * (0.06 * L + gait)];
+          const ik = this.solveArm(side > 0 ? 'left' : 'right', ground);
+          if (ik) { shoulder += (ik[0] - shoulder) * crawlW; upper += (ik[1] - upper) * crawlW; fore += (ik[2] - fore) * crawlW; }
+        }
+      }
       // Gestures on the right arm (wave, point) or both (cheer).
       const g = w.gesture, gesture = this.gesture;
       if (g > 0.001 && gesture) {
@@ -272,7 +363,8 @@ export class Motion {
     this.set('head', this.head.pitch + (3 + 6 * run) * walk * -0.5 + walk * 2 * Math.sin(this.phase * 2));
 
     // Blink every few seconds (a fixed, varied rhythm, so renders repeat exactly).
-    if (this.o.blink ?? true) {
+    if (read(this.o.sleep ?? false)) { this.set('lidLeft', 150); this.set('lidRight', 150); }
+    else if (this.o.blink ?? true) {
       if (t > this.nextBlink + 0.16) this.nextBlink = t + 2.2 + 2.6 * Math.abs(Math.sin(t * 12.9898) % 1);
       const b = t >= this.nextBlink ? Math.sin(Math.min(1, (t - this.nextBlink) / 0.16) * Math.PI) : 0;
       this.set('lidLeft', 150 * b);
