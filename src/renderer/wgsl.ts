@@ -119,14 +119,14 @@ fn lc_groundLit() -> vec3f {
   return frame.ground.rgb * e;
 }
 
-fn lc_hash2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
-fn lc_noise2(p: vec2f) -> f32 {
+fn lc_cloudHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn lc_cloudNoise(p: vec2f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(lc_hash2(i), lc_hash2(i + vec2f(1.0, 0.0)), u.x), mix(lc_hash2(i + vec2f(0.0, 1.0)), lc_hash2(i + vec2f(1.0, 1.0)), u.x), u.y);
+  return mix(mix(lc_cloudHash(i), lc_cloudHash(i + vec2f(1.0, 0.0)), u.x), mix(lc_cloudHash(i + vec2f(0.0, 1.0)), lc_cloudHash(i + vec2f(1.0, 1.0)), u.x), u.y);
 }
-fn lc_fbm(p0: vec2f) -> f32 {
+fn lc_cloudFbm(p0: vec2f) -> f32 {
   var p = p0; var a = 0.5; var s = 0.0;
-  for (var i = 0; i < 5; i++) { s += a * lc_noise2(p); p = p * 2.03 + vec2f(17.1, 9.3); a *= 0.5; }
+  for (var i = 0; i < 5; i++) { s += a * lc_cloudNoise(p); p = p * 2.03 + vec2f(17.1, 9.3); a *= 0.5; }
   return s;
 }
 /** A layer of drifting clouds, lit from the sun's side: returns colour (rgb) and coverage (a). */
@@ -137,8 +137,8 @@ fn lc_clouds(dir: vec3f) -> vec4f {
   let wind = frame.clouds.yz * frame.cameraPos.w;
   let p = (dir.xz * t + wind) / 1500.0;
   // Big soft shapes from the low octaves, cauliflower edges from the high ones; overcast skies blend into a deck.
-  let base = lc_fbm(p);
-  let detail = lc_fbm(p * 3.1 + vec2f(5.2, 1.3));
+  let base = lc_cloudFbm(p);
+  let detail = lc_cloudFbm(p * 3.1 + vec2f(5.2, 1.3));
   let n = base + (detail - 0.5) * 0.28;
   let edge = 1.0 - cover;
   let soft = mix(0.07, 0.3, smoothstep(0.6, 1.0, cover));
@@ -148,7 +148,7 @@ fn lc_clouds(dir: vec3f) -> vec4f {
   var toSun = vec3f(0.3, 0.8, 0.4);
   var sunCol = vec3f(1.0);
   if (frame.counts.x > 0u) { toSun = lights[0].direction; sunCol = normalize(lights[0].color + vec3f(1e-3)) * 1.7; }
-  let ahead = lc_fbm(p + normalize(toSun.xz + vec2f(1e-4)) * 0.05);
+  let ahead = lc_cloudFbm(p + normalize(toSun.xz + vec2f(1e-4)) * 0.05);
   let shade = saturate(0.5 + (base - ahead) * 4.0 + (1.0 - cover) * 0.3 + (d - 0.6) * 0.3);
   let thick = mix(1.0, 0.62, smoothstep(0.6, 1.0, cover));   // overcast decks are greyer underneath
   let sky = lc_envRadiance(vec3f(0.0, 1.0, 0.0), 1.0) * frame.env.x;
