@@ -171,6 +171,10 @@ export const looks = {
   gold: () => standard({ color: '#ffc46b', roughness: 0.18, metalness: 1 }),
   carPaint: (color: Slot<ColorInput> = '#c4002b') => standard({ color, roughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.03 }),
   ceramic: (color: Slot<ColorInput> = '#f4f1ea') => standard({ color, roughness: 0.25, clearcoat: 0.6 }),
+  /** Fresh snow: bright, soft, slightly blue-white. For caps on roofs, branches and ground. */
+  snow: (color: Slot<ColorInput> = '#f4f7fb') => standard({ color, roughness: 0.9 }),
+  /** Wet surfaces in the rain: darker and glossy (a wet road, wet stone). */
+  wet: (color: Slot<ColorInput> = '#3c3f42') => standard({ color, roughness: 0.18, clearcoat: 0.8, clearcoatRoughness: 0.08 }),
   glow: (color: ColorInput = '#ff2e88', intensity = 6) => unlit({ color: Color.from(color).scale(intensity) }),
   /** See-through glass with full reflections. `opacity` is how much it hides what's behind: 0.6 reads as clear glass outdoors, 0.8 as tinted. */
   /**

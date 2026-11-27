@@ -31,6 +31,7 @@ export type { PostOptions, ToneMapping } from './renderer/post.js';
 export { OrbitControls, type OrbitOptions } from './controls/orbit.js';
 export * from './anim/index.js';
 export { input, Input, DEFAULT_BINDINGS, type Bindings, type InputOptions } from './game/input.js';
+export { weather, type Weather, type WeatherOptions } from './fx/weather.js';
 export { humanoid, type Humanoid, type HumanoidOptions, type HumanoidStyle, type Landmarks } from './char/humanoid.js';
 export { motion, Motion, type MotionOptions, type Gesture } from './char/motion.js';
 export { sound, synth, Sound, SYNTHS, type SynthName, type PlayOptions, type LoopOptions, type Loop } from './game/sound.js';

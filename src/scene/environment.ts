@@ -60,7 +60,7 @@ export interface EnvironmentOptions {
   sweep: number;
 }
 
-export type EnvironmentPreset = 'studio' | 'daylight' | 'sunset' | 'neon' | 'overcast' | 'midnight';
+export type EnvironmentPreset = 'studio' | 'daylight' | 'sunset' | 'neon' | 'overcast' | 'rainy' | 'snowy' | 'midnight';
 
 type Preset = Omit<EnvironmentOptions, 'hdri' | 'hdriIntensity' | 'rotation'>;
 
@@ -149,6 +149,41 @@ export const ENVIRONMENTS: Record<EnvironmentPreset, Preset> = {
     sunIntensity: 1.6,
     sunAngle: 14,
     ground: '#9a9d97',
+    sweep: 0.035,
+    backgroundBlur: 0.04,
+  },
+  rainy: {
+    // A wet grey day: low dark cloud, soft light from everywhere, dark damp ground. Pair with weather(app, { kind: 'rain' }).
+    zenith: '#5b626c',
+    horizon: '#9aa1a9',
+    horizonHeight: 0.5,
+    nadir: '#3b3e41',
+    intensity: 1.0,
+    softboxes: [{ direction: [0, 1, 0], size: [1.6, 1.6], color: '#dfe5ec', intensity: 0.55, softness: 1 }],
+    sunDirection: [0.3, 1.5, 0.4],
+    sunColor: '#d9dfe6',
+    sunIntensity: 1.2,
+    sunAngle: 22,
+    ground: '#55595a',
+    sweep: 0.035,
+    backgroundBlur: 0.05,
+  },
+  snowy: {
+    // A soft white winter day: pale sky, gentle shadows, snow-white ground. Pair with weather(app, { kind: 'snow' }).
+    zenith: '#b9c6d6',
+    horizon: '#e6ebf1',
+    horizonHeight: 0.55,
+    nadir: '#d3dae2',
+    intensity: 1.05,
+    softboxes: [
+      { direction: [-0.6, 0.9, 0.7], size: [0.3, 0.3], color: '#fffaf2', intensity: 6, softness: 0.8, key: true },
+      { direction: [0, 1, 0], size: [1.6, 1.6], color: '#ffffff', intensity: 0.6, softness: 1 },
+    ],
+    sunDirection: [-0.6, 0.9, 0.7],
+    sunColor: '#f2f5fa',
+    sunIntensity: 1.9,
+    sunAngle: 9,
+    ground: '#eef1f5',
     sweep: 0.035,
     backgroundBlur: 0.04,
   },
