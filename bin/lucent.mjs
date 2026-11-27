@@ -25,6 +25,7 @@ file renders the same film every time) and encodes an MP4 with ffmpeg.
   --start <s>          Play this far before recording (default 0)
   --keys <script>      Press input actions while rendering (as for check)
   --quality <q>        'high' (default), 'medium' or 'draft'
+  --no-audio           Leave out the soundtrack (by default everything sound() plays is mixed in)
   --ffmpeg <path>      ffmpeg to use (or set FFMPEG); needs an H.264 encoder
 
 lucent check:
@@ -54,7 +55,7 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
   const [cmd, file, ...rest] = argv;
-  const o = { cmd, file, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
+  const o = { cmd, file, audio: true, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
     output: 'lucent.mp4', duration: 5, fps: 30, start: 0, quality: 'high', ffmpeg: process.env.FFMPEG, sizeSet: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i], v = rest[i + 1];
@@ -66,6 +67,7 @@ function parseArgs(argv) {
     else if (a === '--fps') { o.fps = Number(v); i++; }
     else if (a === '--start') { o.start = Number(v); i++; }
     else if (a === '--quality') { o.quality = v; i++; }
+    else if (a === '--no-audio') o.audio = false;
     else if (a === '--ffmpeg') { o.ffmpeg = v; i++; }
     else if (a === '--chrome') { o.chrome = v; i++; }
     else if (a === '--json') o.json = true;
@@ -526,7 +528,8 @@ async function render(o) {
   writeFileSync(join(root, 'index.html'), `<!doctype html><html><head><meta charset="utf-8">
 <link rel="icon" href="data:,"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#app{position:fixed;inset:0}</style></head>
 <body><div id="app"></div><script type="module">
-window.__lucentHoldTime = ${o.play || o.cmd === 'render' ? 'true' : 'false'};
+window.__lucentHoldTime = true;
+window.__lucentRecordAudio = ${o.audio ? 'true' : 'false'};
 const state = (window.__lucentCheck = { ready: false, error: null });
 try {
   const mod = await import(${JSON.stringify('/@fs' + scene)});
@@ -592,8 +595,23 @@ try {
     const code = await done;
     process.stdout.write(`\r  ${frames} frames in ${((Date.now() - t0) / 1000).toFixed(1)} s\n`);
     if (code !== 0) throw new Error(`ffmpeg failed: ${ffErr.trim().slice(0, 500)}`);
+    // The soundtrack: everything the scene's sound() played, on the scene clock, mixed and muxed in.
+    let audioNote = '';
+    if (o.audio) {
+      const wav = await page.evaluate(({ from, dur }) => window.__lucentMixAudio ? window.__lucentMixAudio(from, dur) : null, { from: o.start, dur: frames / o.fps });
+      if (wav) {
+        const wavPath = join(root, 'audio.wav'), muxed = join(root, 'muxed.mp4');
+        writeFileSync(wavPath, Buffer.from(wav, 'base64'));
+        const { execFileSync } = await import('node:child_process');
+        execFileSync(enc.bin, ['-y', '-loglevel', 'error', '-i', resolve(o.output), '-i', wavPath, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-ar', '44100', '-shortest', '-movflags', '+faststart', muxed]);
+        const { copyFileSync } = await import('node:fs');
+        copyFileSync(muxed, resolve(o.output));
+        const n = await page.evaluate(() => (window.__lucentSounds || []).reduce((a, s) => a + s.recorded, 0));
+        audioNote = `, sound: ${n} recorded`;
+      }
+    }
     ok = true;
-    console.log(`OK  ${o.output}  ${o.size[0]}x${o.size[1]}, ${o.fps} fps, ${o.duration} s (${enc.codec})`);
+    console.log(`OK  ${o.output}  ${o.size[0]}x${o.size[1]}, ${o.fps} fps, ${o.duration} s (${enc.codec}${audioNote})`);
     for (const e of errors.slice(0, 5)) console.log(`  page error: ${e.split('\n')[0]}`);
   } catch (e) {
     console.log(`PROBLEMS  ${o.file}\n  error: ${String(e.message || e).split('\n').slice(0, 6).join('\n         ')}`);

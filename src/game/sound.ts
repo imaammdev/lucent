@@ -135,6 +135,30 @@ export interface LoopOptions extends Omit<PlayOptions, 'vary' | 'volume' | 'pitc
 /** A playing loop you can stop. */
 export interface Loop { stop(): void }
 
+export interface MusicOptions {
+  /** When it starts, seconds on the scene clock. Default 0. */
+  start?: number;
+  /** Volume 0..1. Default 0.6. */
+  volume?: number;
+  /** Seconds to fade in at the start and out at the end. Defaults 0.5 and 1.5. */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** When it ends (fading out before), seconds on the scene clock. Default: when the file ends (or loops forever with loop: true). */
+  end?: number;
+  /** Repeat the file until `end`. Default false. */
+  loop?: boolean;
+  /** Skip this many seconds into the file. Default 0. */
+  offset?: number;
+}
+
+/** What a render recorded: every sound with its time, loudness and place in the stereo field. */
+type Recorded =
+  | { kind: 'shot'; name: string; t: number; gain: number; pitch: number; pan: number }
+  | { kind: 'clip'; name: string; t: number; gain: number; o: Required<Pick<MusicOptions, 'fadeIn' | 'fadeOut' | 'loop' | 'offset'>> & { end: number | null } }
+  | { kind: 'loop'; name: string; t: number; stop: number | null; samples: { t: number; gain: number; pitch: number; pan: number }[] };
+
+const hash = (n: number) => { const x = Math.sin(n * 91.7 + 13.1) * 43758.5453; return x - Math.floor(x); };
+
 type AudioBufferLike = AudioBuffer;
 
 /** The game's sound: `sound(app)`. */
@@ -150,10 +174,26 @@ export class Sound {
   set volume(v: number) { this._volume = v; if (this.master) this.master.gain.value = v; }
   private _volume = 0.8;
   muted = false;
+  /** True while `lucent render` records the soundtrack: sounds are logged on the scene clock and mixed into the video. */
+  readonly recording: boolean;
+  private log: Recorded[] = [];
+  private cues: { t: number; fire: () => void }[] = [];
+  private lastTime = -1;
+  private shots = 0;
 
   constructor(private app: App) {
+    const g = globalThis as { __lucentRecordAudio?: boolean; __lucentSounds?: Sound[] };
+    this.recording = g.__lucentRecordAudio === true;
+    (g.__lucentSounds ??= []).push(this);
+    // Cues on the timeline fire as the clock passes them (in a render: at their exact time).
+    app.onFrame(() => {
+      const now = read(app.time);
+      if (now < this.lastTime) this.lastTime = now - 1e-9;   // seeked back: allow cues to fire again
+      for (const c of this.cues) if (c.t > this.lastTime && c.t <= now + 1e-9) c.fire();
+      this.lastTime = now;
+    });
     const unlock = () => this.start();
-    for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
+    if (!this.recording && typeof addEventListener === 'function') for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
       addEventListener(ev, unlock, { once: false, passive: true });
       this.unlockers.push(() => removeEventListener(ev, unlock));
     }
@@ -162,6 +202,7 @@ export class Sound {
 
   /** Start audio (called for you on the first click or key press). */
   start() {
+    if (this.recording) return;
     if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
     const AC = (globalThis as unknown as { AudioContext?: typeof AudioContext }).AudioContext;
     if (!AC) return;
@@ -220,7 +261,27 @@ export class Sound {
     p.positionX.value = v[0]; p.positionY.value = v[1]; p.positionZ.value = v[2];
   }
 
+  /** Stereo pan (-1 left … 1 right) and distance gain of a point as heard from the camera. */
+  private hear(at: Node | Vec3 | undefined, near: number): { pan: number; gain: number } {
+    if (!at) return { pan: 0, gain: 1 };
+    const v = Array.isArray(at) ? (at as Vec3) : (at as Node).worldPosition;
+    const cam = this.app.camera, p = cam.position, t = cam.target;
+    const f = [t[0] - p[0], t[2] - p[2]], fl = Math.hypot(f[0], f[1]) || 1;
+    const right = [-f[1] / fl, f[0] / fl];                  // camera's right on the ground plane
+    const d = [v[0] - p[0], v[1] - p[1], v[2] - p[2]], dist = Math.hypot(d[0], d[1], d[2]) || 1;
+    const pan = Math.max(-1, Math.min(1, ((d[0] * right[0] + d[2] * right[1]) / dist) * 0.9));
+    return { pan, gain: dist <= near ? 1 : near / (near + (dist - near)) };
+  }
+
   private updateListener() {
+    if (this.recording) {
+      const t = read(this.app.time);
+      for (const r of this.log) if (r.kind === 'loop' && r.stop === null) {
+        const L = (r as unknown as { live: () => { gain: number; pitch: number; pan: number } }).live();
+        r.samples.push({ t, ...L });
+      }
+      return;
+    }
     if (!this.ctx) return;
     const l = this.ctx.listener, cam = this.app.camera, p = cam.position, t = cam.target;
     const f = [t[0] - p[0], t[1] - p[1], t[2] - p[2]], fl = Math.hypot(f[0], f[1], f[2]) || 1;
@@ -234,6 +295,7 @@ export class Sound {
 
   /** Play a sound once: a built-in name (`'coin'`, `'jump'`, `'hit'`…) or one you loaded. */
   play(name: string, o: PlayOptions = {}) {
+    if (this.recording) return this.record(name, o, read(this.app.time));
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
     const buf = this.buffer(name);
     if (!buf) return;
@@ -248,8 +310,115 @@ export class Sound {
     src.start();
   }
 
+  private record(name: string, o: PlayOptions, t: number) {
+    if (this.muted) return;
+    this.check(name);
+    const vary = o.vary ?? ((SYNTHS as string[]).includes(name) ? 0.05 : 0);
+    const h = this.hear(o.at, o.near ?? 3);
+    this.log.push({ kind: 'shot', name, t, gain: (o.volume ?? 1) * h.gain, pitch: (o.pitch ?? 1) * (1 + (hash(t * 1000 + this.shots++) * 2 - 1) * vary), pan: h.pan });
+  }
+
+  private check(name: string) {
+    if (!this.buffers.has(name) && !(SYNTHS as string[]).includes(name)) throw new Error(`[lucent] sound: no sound "${name}". Built in: ${SYNTHS.join(', ')}; load files with sound.load(name, url) (and await it).`);
+  }
+
+  /**
+   * Play a sound at a moment on the scene clock: a sound effect on cue, or a voice-over line.
+   * `audio.at(2.5, 'line1')`, `audio.at(4, 'thud', { at: crate })`. In a video render it lands on that exact time.
+   */
+  at(time: number, name: string, o: PlayOptions = {}) {
+    this.cues.push({ t: time, fire: () => (this.recording ? this.record(name, o, time) : this.play(name, o)) });
+  }
+
+  /**
+   * A music track (or ambience) on the timeline, with fades: `audio.music('theme', { volume: 0.5, fadeOut: 3, end: 30 })`.
+   * Load the file first: `await audio.load('theme', '/music.mp3')`.
+   */
+  music(name: string, o: MusicOptions = {}) {
+    const start = o.start ?? 0, opts = { fadeIn: o.fadeIn ?? 0.5, fadeOut: o.fadeOut ?? 1.5, loop: o.loop ?? false, offset: o.offset ?? 0, end: o.end ?? null };
+    this.cues.push({ t: start, fire: () => {
+      if (this.recording) { this.check(name); this.log.push({ kind: 'clip', name, t: start, gain: o.volume ?? 0.6, o: opts }); return; }
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const buf = this.buffer(name);
+      if (!buf) return;
+      const ctx = this.ctx, src = ctx.createBufferSource(), gain = ctx.createGain(), now = ctx.currentTime, v = o.volume ?? 0.6;
+      src.buffer = buf; src.loop = opts.loop;
+      const len = opts.end !== null ? opts.end - start : opts.loop ? Infinity : buf.duration - opts.offset;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(v, now + opts.fadeIn);
+      if (Number.isFinite(len)) { gain.gain.setValueAtTime(v, now + Math.max(opts.fadeIn, len - opts.fadeOut)); gain.gain.linearRampToValueAtTime(0, now + len); }
+      src.connect(gain).connect(this.master!);
+      src.start(now, opts.offset);
+      if (Number.isFinite(len)) src.stop(now + len + 0.05);
+    } });
+  }
+
+  /** @internal Mix everything recorded into stereo samples (for `lucent render`), from `from` seconds for `duration` seconds. */
+  async mix(ctx: OfflineAudioContext, from: number, duration: number, master: GainNode) {
+    const out = master;
+    const buf = (name: string) => {
+      let b = this.buffers.get(name);
+      if (!b) { const data = synth(name as SynthName, ctx.sampleRate); b = ctx.createBuffer(1, data.length, ctx.sampleRate); b.getChannelData(0).set(data); this.buffers.set(name, b); }
+      return b;
+    };
+    const vol = ctx.createGain(); vol.gain.value = this._volume; vol.connect(out);
+    for (const r of this.log) {
+      const t0 = r.t - from;
+      if (r.kind === 'shot') {
+        if (t0 < -2 || t0 >= duration) continue;
+        const src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner();
+        src.buffer = buf(r.name); src.playbackRate.value = r.pitch; g.gain.value = r.gain; pan.pan.value = r.pan;
+        src.connect(g).connect(pan).connect(vol);
+        if (t0 >= 0) src.start(t0); else src.start(0, -t0 * r.pitch);
+      } else if (r.kind === 'clip') {
+        const b = buf(r.name), end = r.o.end !== null ? r.o.end - from : r.o.loop ? duration : t0 + b.duration - r.o.offset;
+        if (end <= 0 || t0 >= duration) continue;
+        const src = ctx.createBufferSource(), g = ctx.createGain();
+        src.buffer = b; src.loop = r.o.loop;
+        const at = Math.max(0, t0), skip = r.o.offset + Math.max(0, -t0);
+        const fadeAt = Math.max(t0 + r.o.fadeIn, end - r.o.fadeOut);
+        g.gain.setValueAtTime(0, 0);
+        g.gain.setValueAtTime(t0 >= 0 ? 0 : r.gain * Math.min(1, -t0 / Math.max(1e-3, r.o.fadeIn)), at);
+        if (t0 + r.o.fadeIn > at) g.gain.linearRampToValueAtTime(r.gain, t0 + r.o.fadeIn);
+        else g.gain.setValueAtTime(r.gain, at);
+        if (fadeAt > at) g.gain.setValueAtTime(r.gain, fadeAt);
+        g.gain.linearRampToValueAtTime(0, Math.max(at + 0.01, end));
+        src.connect(g).connect(vol);
+        src.start(at, r.o.loop ? skip % b.duration : skip);
+        src.stop(Math.min(duration, end) + 0.02);
+      } else {
+        const stop = (r.stop ?? Infinity) - from;
+        if (stop <= 0 || t0 >= duration) continue;
+        const src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner();
+        src.buffer = buf(r.name); src.loop = true;
+        let first = true;
+        for (const sm of r.samples) {
+          const ts = Math.max(0, sm.t - from);
+          if (sm.t - from < -0.05 && !first) continue;
+          if (first) { g.gain.setValueAtTime(sm.gain, ts); src.playbackRate.setValueAtTime(sm.pitch, ts); pan.pan.setValueAtTime(sm.pan, ts); first = false; }
+          else { g.gain.linearRampToValueAtTime(sm.gain, ts); src.playbackRate.linearRampToValueAtTime(sm.pitch, ts); pan.pan.linearRampToValueAtTime(sm.pan, ts); }
+        }
+        src.connect(g).connect(pan).connect(vol);
+        src.start(Math.max(0, t0));
+        src.stop(Math.min(duration, stop));
+      }
+    }
+  }
+
+  /** @internal How many sounds a render recorded. */
+  get recorded() { return this.log.length; }
+
   /** Play a sound on repeat (an engine, wind, music); volume and pitch can follow values over time. */
   loop(name: string, o: LoopOptions = {}): Loop {
+    if (this.recording) {
+      this.check(name);
+      const r: Recorded = { kind: 'loop', name, t: read(this.app.time), stop: null, samples: [] };
+      const live = () => { const h = this.hear(o.at, o.near ?? 3); return { gain: this.muted ? 0 : read(o.volume ?? 1) * h.gain, pitch: read(o.pitch ?? 1), pan: h.pan }; };
+      Object.assign(r, { live });
+      r.samples.push({ t: r.t, ...live() });
+      this.log.push(r);
+      return { stop: () => { if (r.stop === null) r.stop = read(this.app.time); } };
+    }
     let stopped = false, stopFn = () => {};
     const begin = () => {
       if (stopped || !this.ctx) return;
@@ -284,3 +453,34 @@ export class Sound {
 export function sound(app: App): Sound {
   return new Sound(app);
 }
+
+/**
+ * @internal For `lucent render`: mix every Sound's recording into one stereo 16-bit WAV (base64), or null if
+ * nothing made a sound. Runs in the page after the last frame.
+ */
+async function mixRecordedAudio(from: number, duration: number): Promise<string | null> {
+  const sounds = ((globalThis as { __lucentSounds?: Sound[] }).__lucentSounds ?? []).filter((s) => s.recorded > 0);
+  if (!sounds.length || duration <= 0) return null;
+  const rate = 44100, ctx = new OfflineAudioContext(2, Math.ceil(duration * rate), rate);
+  // A gentle limiter so overlapping sounds don't clip.
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -6; comp.knee.value = 6; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
+  comp.connect(ctx.destination);
+  const master = ctx.createGain(); master.connect(comp);
+  for (const s of sounds) await s.mix(ctx, from, duration, master);
+  const out = await ctx.startRendering();
+  const L = out.getChannelData(0), R = out.getChannelData(1), n = out.length;
+  const bytes = new Uint8Array(44 + n * 4), v = new DataView(bytes.buffer);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let i = 0, o = 44; i < n; i++, o += 4) {
+    v.setInt16(o, Math.max(-1, Math.min(1, L[i])) * 32767, true);
+    v.setInt16(o + 2, Math.max(-1, Math.min(1, R[i])) * 32767, true);
+  }
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+(globalThis as { __lucentMixAudio?: typeof mixRecordedAudio }).__lucentMixAudio = mixRecordedAudio;
