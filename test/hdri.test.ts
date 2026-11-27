@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { analyzeHDRI, parseHDR, toHalf } from '../src/loaders/hdr';
 
-const load = (name: string) => parseHDR(new Uint8Array(readFileSync(`site/public/hdri/${name}.hdr`)));
+const load = (name: string) => parseHDR(new Uint8Array(readFileSync(`test/fixtures/${name}.hdr`)));
 
 describe('HDR loading', () => {
   it('parses RLE Radiance files', () => {

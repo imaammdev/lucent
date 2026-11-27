@@ -1,0 +1,1 @@
+import"./highlight-CFxP6OS9.js";import"./chrome-C5hW9vvR.js";var e=[...document.querySelectorAll(`#docs-nav a`)],t=new IntersectionObserver(t=>{for(let n of t)n.isIntersecting&&e.forEach(e=>e.classList.toggle(`on`,e.hash===`#`+n.target.id))},{rootMargin:`-20% 0px -70% 0px`});document.querySelectorAll(`.prose h2[id]`).forEach(e=>t.observe(e)),document.body.dataset.ready=`1`;

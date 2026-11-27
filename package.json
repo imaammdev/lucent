@@ -7,16 +7,10 @@
     "lucent": "bin/lucent.mjs"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "npm run build:lib && npm run build:site",
-    "build:lib": "tsc -p tsconfig.build.json",
-    "build:site": "vite build",
-    "preview": "vite preview",
+    "build": "tsc -p tsconfig.build.json",
     "check": "node bin/lucent.mjs check",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run",
-    "test:gpu": "node scripts/gpu-check.mjs",
-    "thumbs": "node scripts/gpu-check.mjs --thumbs"
+    "test": "vitest run"
   },
   "keywords": [
     "webgpu",
@@ -57,6 +51,7 @@
   "files": [
     "dist",
     "bin",
+    "llms.txt",
     "README.md",
     "LICENSE"
   ],

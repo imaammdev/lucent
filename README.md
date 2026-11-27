@@ -103,46 +103,29 @@ c.drive(road, { time: app.time, speed: 14 })   // wheels roll and steer, body le
 | Geometry | roundedBox, box, sphere, icosphere, plane, cylinder/cone, torus, torusKnot |
 | Loaders | glTF 2.0 / GLB (meshes, hierarchy, PBR textures) |
 
-Not yet: WebGL fallback (by design), skinning and animation, Draco, morph targets, transmission.
+Not yet: WebGL fallback (by design), Draco, glTF morph targets, refraction.
 
 ## Develop
 
 ```sh
 npm install
-npm run dev          # site + examples on http://localhost:2222 (set PORT to change)
 npm test             # unit tests (vitest)
 npm run typecheck
-npm run build        # library → dist/, site → dist-site/
-npm run thumbs       # regenerate example thumbnails (needs a WebGPU-capable Chrome)
-node scripts/gpu-check.mjs hello shaders   # render examples headless, fail on GPU errors
-node scripts/e2e.mjs                        # functional checks against a running server
+npm run build        # library → dist/
+npx lucent check scene.ts --at 0,2    # render a scene headless and look at the screenshots
 ```
 
-## Hosting
-
-On this machine the site runs as the systemd user service `lucent-site` (port 2222, public at
-https://lucent.youget.ai through the Cloudflare tunnel). It rebuilds from source on every restart:
-
-```sh
-systemctl --user restart lucent-site     # deploy the current source
-journalctl --user -u lucent-site -f      # logs
-```
+The website (lucent.youget.ai: landing page, docs, examples) lives in its own repo and builds against this one.
 
 ## Layout
 
 ```
-src/            the library (renderer, scene, materials, shader graph compiler, loaders)
-site/           the website: landing page, docs, examples gallery and viewer
-site/examples/demos/   one file per example
+src/            the library (renderer, scene, materials, shapes, characters, animation, game, weather, shader compiler, loaders)
+bin/lucent.mjs  the CLI: check (screenshots and a report) and render (MP4)
+llms.txt        the guide for AI agents: the whole API, rules and recipes on one page
 test/           unit tests
-scripts/        headless GPU render checks and e2e tests
 ```
 
 ## Credits
 
-The BoomBox model in the glTF example is from the Khronos glTF Sample Assets, CC0.
-The HDRIs (Studio Small 09 by Sergej Majboroda, Venice Sunset by Greg Zaal) are from Poly Haven, CC0.
-
-## License
-
-MIT
+The test HDRIs (Studio Small 09 by Sergej Majboroda, Venice Sunset by Greg Zaal) are from Poly Haven, CC0.

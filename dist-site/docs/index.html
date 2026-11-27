@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Docs · Lucent</title>
+  <meta name="theme-color" content="#09090d" />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
+  <script type="module" crossorigin src="/assets/docs-qyLChRpm.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/highlight-CFxP6OS9.js">
+  <link rel="modulepreload" crossorigin href="/assets/chrome-C5hW9vvR.js">
+  <link rel="stylesheet" crossorigin href="/assets/highlight-CEv6QaVX.css">
+</head>
+<body data-page="docs">
+  <div class="wrap">
+    <div class="page-head">
+      <span class="eyebrow">Documentation · v0.2</span>
+      <h1>Everything in <em class="grad-text">one page.</em></h1>
+      <p>Lucent is small enough to read top to bottom. Start with Install and createApp, and dip into the rest when you need it.</p>
+    </div>
+    <div class="docs-layout">
+      <nav class="docs-nav" id="docs-nav">
+        <span class="group">Start</span>
+        <a href="#install">Install</a>
+        <a href="#create-app">createApp</a>
+        <a href="#agents">For AI agents</a>
+        <a href="#time">Time</a>
+        <a href="#animation">Animation</a>
+        <a href="#modelling">Modelling</a>
+        <a href="#models">Models</a>
+        <a href="#kit">Kit</a>
+        <a href="#games">Games</a>
+        <a href="#scene">Scene graph</a>
+        <span class="group">Build</span>
+        <a href="#geometry">Geometry</a>
+        <a href="#materials">Materials</a>
+        <a href="#shaders">Shader graphs</a>
+        <a href="#signals">Signals</a>
+        <a href="#lighting">Lighting</a>
+        <a href="#shadows">Shadows</a>
+        <a href="#ao">Ambient occlusion</a>
+        <span class="group">More</span>
+        <a href="#instancing">Instancing</a>
+        <a href="#events">Pointer events</a>
+        <a href="#gltf">glTF models</a>
+        <a href="#textures">Textures</a>
+        <a href="#renderer">Renderer & post</a>
+        <a href="#support">Browser support</a>
+      </nav>
+
+      <article class="prose">
+        <h2 id="install">Install</h2>
+        <pre class="code" data-lang="ts">npm i lucent3d</pre>
+        <p>Lucent is ES modules only with no runtime dependencies. Shader helpers live in a second entry point, <code>lucent3d/shader</code>, so apps that don't use them never load them.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, sphere, standard } from 'lucent3d'
+import { noise, position } from 'lucent3d/shader'</pre>
+
+        <h2 id="create-app">createApp</h2>
+        <p><code>createApp(target, options?)</code> takes a canvas, a container element (a canvas is created to fill it) or a CSS selector. It sets up the renderer, a scene, a camera, orbit controls, a key light and the frame loop, then resolves to an <code>App</code>.</p>
+<pre class="code" data-lang="ts">const app = await createApp('#app', {
+  environment: 'studio',          // 'studio' | 'sunset' | 'neon' | 'overcast' | 'midnight' | custom
+  camera: { position: [3, 2, 4.5], target: [0, 0.5, 0], fov: 40 },
+  controls: { autoRotate: 10 },   // or false
+  bloom: { strength: 0.08 },      // or false
+})</pre>
+        <table>
+          <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+          <tr><td><code>environment</code></td><td><code>'studio'</code></td><td>A preset, an HDRI URL (<code>'.hdr'</code>), or options. Sets reflections, ambient light, the key light and the floor color.</td></tr>
+          <tr><td><code>background</code></td><td><code>'environment'</code></td><td>The blurred environment, a color, or <code>'transparent'</code> (the floor becomes a shadow catcher).</td></tr>
+          <tr><td><code>backgroundBlur</code></td><td><code>0.55</code></td><td>0 shows the environment sharp; 1 is a smooth gradient.</td></tr>
+          <tr><td><code>ground</code></td><td><code>true</code></td><td>A floor that receives shadows and fades into the backdrop. Pass <code>{ y, color, radius, roughness }</code> or <code>false</code>.</td></tr>
+          <tr><td><code>sun</code></td><td><code>true</code></td><td>A directional key light with contact-hardening shadows, matched to the environment (or extracted from the HDRI). Pass <code>{ intensity, color, temperature, direction, angle, cascades, mapSize, castShadow }</code>.</td></tr>
+          <tr><td><code>ao</code></td><td><code>true</code></td><td>Ground-truth ambient occlusion: <code>{ radius, intensity }</code> or <code>false</code>.</td></tr>
+          <tr><td><code>fog</code></td><td>off</td><td><code>{ density, color? }</code> exponential fog toward the horizon color.</td></tr>
+          <tr><td><code>toneMapping</code></td><td><code>'neutral'</code></td><td><code>'neutral'</code> (Khronos PBR Neutral), <code>'agx'</code>, <code>'aces'</code> or <code>'none'</code>.</td></tr>
+          <tr><td><code>exposure</code></td><td><code>1</code></td><td>Brightness multiplier before tone mapping.</td></tr>
+          <tr><td><code>bloom</code></td><td><code>true</code></td><td><code>{ strength, radius }</code> or <code>false</code>.</td></tr>
+          <tr><td><code>vignette</code>, <code>grain</code></td><td><code>0.18</code>, <code>0.12</code></td><td>Corner darkening and film grain (the grain also removes banding).</td></tr>
+          <tr><td><code>pixelRatio</code></td><td><code>2</code></td><td>Upper limit on devicePixelRatio.</td></tr>
+          <tr><td><code>samples</code></td><td><code>4</code></td><td>MSAA sample count: 4 or 1.</td></tr>
+          <tr><td><code>pauseWhenHidden</code></td><td><code>true</code></td><td>Stop rendering while the canvas is scrolled out of view.</td></tr>
+          <tr><td><code>autoplay</code></td><td><code>true</code></td><td>Start the clock. With <code>false</code> the app draws frame 0 and waits for <a href="#time"><code>seek</code> or <code>step</code></a>.</td></tr>
+        </table>
+        <h3>The App</h3>
+        <table>
+          <tr><th>Member</th><th>What it is</th></tr>
+          <tr><td><code>app.add(...nodes)</code></td><td>Add to the scene. Returns the first node.</td></tr>
+          <tr><td><code>app.time</code></td><td>A signal of scene time in seconds. Read it in reactive props to animate.</td></tr>
+          <tr><td><code>app.seek(t)</code>, <code>app.step(dt)</code>, <code>app.renderAt(t)</code></td><td>Move the clock yourself. See <a href="#time">Time</a>.</td></tr>
+          <tr><td><code>app.play()</code>, <code>app.pause()</code>, <code>app.playing</code>, <code>app.timeScale</code></td><td>Playback control. <code>timeScale</code> 0.5 is slow motion.</td></tr>
+          <tr><td><code>app.onFrame(fn)</code></td><td>Runs every frame with <code>{ time, dt, frame }</code>. Returns an unsubscribe function.</td></tr>
+          <tr><td><code>app.setEnvironment(p)</code></td><td>Swap the lighting preset; the automatic sun follows.</td></tr>
+          <tr><td><code>app.pickAt(x, y)</code></td><td>The nearest mesh under a point in client pixels.</td></tr>
+          <tr><td><code>app.scene</code>, <code>.camera</code>, <code>.renderer</code>, <code>.controls</code>, <code>.sun</code></td><td>The parts, for full control.</td></tr>
+          <tr><td><code>app.stop()</code>, <code>app.start()</code>, <code>app.dispose()</code></td><td>Lifecycle.</td></tr>
+        </table>
+
+        <h2 id="agents">For AI agents</h2>
+        <p>Lucent is built to be written by AI agents as well as people. Point your agent at <a href="/llms.txt"><code>/llms.txt</code></a>: the whole API on one page, the rules that avoid common mistakes, and recipes. Agents (and you) can verify a scene without opening a browser:</p>
+<pre class="code" data-lang="sh">npx lucent check scene.ts --at 0,2,5          # screenshots + a report; exits 1 on problems
+npx lucent check scene.ts --json              # the same report as JSON
+npx lucent check scene.ts --model             # + six views, every joint at its limits, part sizes
+npx lucent render scene.ts -o film.mp4 --duration 8 --size 1920x1080   # an MP4, identical every time</pre>
+        <p>It renders the scene headless at each time and reports errors, scene bounds against the camera, how much of the frame the objects cover, and frames that are black, blown out or show nothing.</p>
+
+        <h2 id="time">Time</h2>
+        <p>Scene time is an input you control. By default it runs in real time. Pause it, jump to any moment, or step it by a fixed amount: the same time always draws the same image, which is what video rendering and replays need.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, roundedBox, rng } from 'lucent3d'
+
+const app = await createApp('#app', { autoplay: false })   // draws frame 0, then waits
+
+app.add(mesh({
+  geometry: roundedBox(1, 1, 1, 0.1),
+  rotation: () => [0, app.time.value * 0.8, 0],   // computed from time: works with seek
+}))
+
+app.seek(2.5)                     // jump to t = 2.5 s and draw it
+app.step(1 / 30)                  // advance exactly one 30 fps frame
+await app.renderAt(4)             // seek, then wait for the GPU: safe to capture
+app.timeScale = 0.5; app.play()   // slow motion
+
+const r = rng(42)                 // seeded: the same "random" values on every run
+const x = r.range(-5, 5), n = r.int(1, 6), c = r.pick(['red', 'blue'])</pre>
+        <table>
+          <tr><th>Method</th><th>What it does</th></tr>
+          <tr><td><code>seek(t)</code></td><td>Jump to <code>t</code> seconds and draw. Frame handlers get <code>dt = 0</code>.</td></tr>
+          <tr><td><code>step(dt)</code></td><td>Advance exactly <code>dt</code> and draw. A fixed <code>dt</code> makes a simulation repeatable.</td></tr>
+          <tr><td><code>renderAt(t)</code></td><td>Seek, and resolve once the GPU has finished the frame.</td></tr>
+          <tr><td><code>rng(seed)</code></td><td>Seeded random numbers: <code>r()</code>, <code>r.range(a, b)</code>, <code>r.int(a, b)</code>, <code>r.pick(list)</code>, <code>r.chance(p)</code>.</td></tr>
+        </table>
+        <p><strong>Rule of thumb:</strong> compute motion from <code>time</code> (<code>angle = time * speed</code>) and it works with <code>seek</code>. Motion added up from <code>dt</code> each frame (physics, a car's speed) only replays exactly when you move forward with <code>step</code>. Use <code>rng</code>, not <code>Math.random</code>.</p>
+
+        <h2 id="animation">Animation</h2>
+        <p>Keyframes, paths and camera rigs are all functions of time, so they play live, and <code>seek</code> can jump anywhere in them. Pass them straight to props.</p>
+<pre class="code" data-lang="ts">import { createApp, mesh, group, roundedBox, keyframes, tween, animate, path, follow, chaseCamera } from 'lucent3d'
+
+const app = await createApp('#app')
+const t = app.time
+
+// Keyframes: [time, value] or [time, value, ease]. Numbers, arrays and colors.
+mesh({
+  geometry: roundedBox(1, 1, 1, 0.1),
+  position: keyframes(t, [[0, [0, 0.5, 0]], [2, [3, 0.5, 0]], [3, [3, 2, 0], 'back.out']]),
+  scale: tween(t, 0, 1, { start: 0.2, duration: 0.6, ease: 'back.out' }),
+})
+animate(material, { color: keyframes(t, [[0, '#ff2e88'], [2, '#1b4fd6']], { loop: 'pingpong' }) })
+
+// Paths: a smooth curve through points, measured in metres.
+const road = path([[0, 0, 0], [20, 0, 5], [35, 0, -10], [10, 0, -25]], { closed: true })
+app.add(mesh({ geometry: road.ribbon(6), material: asphalt }))   // a 6 m road along it
+follow(car, road, { time: t, speed: 12 })                         // laps at 12 m/s, facing forward
+
+// Cameras
+chaseCamera(app, car, { distance: 7, height: 2.5, angle: tween(t, 0, 90, { duration: 8 }) })</pre>
+        <h3>Keyframes</h3>
+        <table>
+          <tr><th>Function</th><th>What it does</th></tr>
+          <tr><td><code>keyframes(time, keys, { ease, loop, delay })</code></td><td>Interpolate through <code>[time, value, ease?]</code> keys. Holds the first value before and the last after. <code>loop: true</code> or <code>'pingpong'</code>. Colors come out as <code>Color</code>.</td></tr>
+          <tr><td><code>tween(time, from, to, { start, duration, ease })</code></td><td>One move between two values. <code>start</code> can be a signal, to start on an event: set it to <code>app.time.value</code> in a click handler (begin with <code>Infinity</code>).</td></tr>
+          <tr><td><code>animate(object, { field: getter })</code></td><td>Drive fields of anything that isn't created with props: a camera, a material, a light. Returns a stop function.</td></tr>
+          <tr><td><code>k.at(t)</code></td><td>Sample any keyframes directly, without signals.</td></tr>
+        </table>
+        <h3>Eases</h3>
+        <p>GSAP names: <code>'linear'</code>, or <code>power1</code>–<code>power4</code>, <code>sine</code>, <code>expo</code>, <code>circ</code>, <code>back</code>, <code>elastic</code>, <code>bounce</code> with <code>.in</code>, <code>.out</code> or <code>.inOut</code>. The default is <code>'power2.inOut'</code>. A function <code>(t) =&gt; number</code> or <code>cubicBezier(x1, y1, x2, y2)</code> also works. The ease on a key shapes the move <em>into</em> that key.</p>
+        <h3>Paths</h3>
+        <table>
+          <tr><th>Member</th><th>What it does</th></tr>
+          <tr><td><code>path(points, { closed })</code></td><td>A smooth curve through the points (no overshoot at sharp corners).</td></tr>
+          <tr><td><code>.at(u)</code>, <code>.tangent(u)</code>, <code>.frame(u)</code></td><td>Position, direction, or both plus right/up/quaternion at <code>u</code> (0 = start, 1 = end, evenly spaced by distance). <code>…AtDistance(metres)</code> versions too.</td></tr>
+          <tr><td><code>.length</code>, <code>.sample(n)</code>, <code>.nearest(p)</code></td><td>Length in metres, <code>n</code> evenly spaced points, and the closest point to <code>p</code>.</td></tr>
+          <tr><td><code>.curvatureAtDistance(d)</code></td><td>Turn rate in radians per metre, positive to the left. Use it to steer wheels or bank.</td></tr>
+          <tr><td><code>.ribbon(width, { from, to, lift })</code>, <code>.tube(radius)</code></td><td>Geometry along the path: a flat road (or a kerb with <code>from</code>/<code>to</code>), or a pipe.</td></tr>
+        </table>
+        <h3>Following a path</h3>
+        <p><code>follow(node, path, options)</code> moves a node along a path and turns it to face forward (+z forward, +y up). Give <code>speed</code> in metres per second, or a <code>duration</code> per trip with an <code>ease</code>. <code>start</code> delays it, <code>offset</code> (0–1) starts further along, <code>lateral</code> shifts it sideways into a lane, <code>lift</code> raises it. <code>onUpdate</code> receives <code>{ position, forward, distance, u, speed, curvature }</code> each frame, e.g. to roll wheels by <code>distance / radius</code>. It returns a stop function.</p>
+        <h3>Camera rigs</h3>
+        <table>
+          <tr><th>Function</th><th>What it does</th></tr>
+          <tr><td><code>chaseCamera(app, node, { distance, height, angle, side, lookAhead, lookHeight })</code></td><td>Follow a moving node, looking ahead. <code>angle</code> is degrees around it: 0 behind, 90 its right side, 180 in front. Every option can be animated, e.g. <code>angle: tween(t, 0, 90, { duration: 8 })</code> swings from behind to the side.</td></tr>
+          <tr><td><code>orbitCamera(app, { target, radius, height, speed })</code></td><td>Circle a point or a node at <code>speed</code> degrees per second.</td></tr>
+          <tr><td><code>animate(app.camera, { position, target, fov })</code></td><td>Keyframe the camera yourself.</td></tr>
+        </table>
+        <p>Rigs turn off the orbit controls; set <code>app.controls.enabled = true</code> to hand the camera back to the mouse.</p>
+
+        <h2 id="modelling">Modelling shapes</h2>
+        <p>Five tools for building any object in code, each described in metres the way you'd sketch it. Combine the results in a <code>group</code>.</p>
+        <table>
+          <tr><th>Function</th><th>What it makes</th></tr>
+          <tr><td><code>loft({ top, bottom, width, round, taper, crown, roundFront, roundBack, section })</code></td><td>A body swept along z from a side view (<code>top</code>, <code>bottom</code>) and a top view (<code>width</code>). Profiles are <code>[[z, value], …]</code>, a number, or a function. Car bodies, fuselages, hulls.</td></tr>
+          <tr><td><code>lathe(points, { smooth, crease, caps })</code></td><td>Spin <code>[radius, y]</code> points around y. Wheels, bottles, rockets. <code>caps: false</code> for rings like tyres.</td></tr>
+          <tr><td><code>extrude(outline, { depth, corners, bevel })</code></td><td>Thicken a flat <code>[x, y]</code> outline along z. Arms, plates, wings, gears.</td></tr>
+          <tr><td><code>sweep(path, { radius, section, scale })</code></td><td>Carry a circle (or a custom section) along a path, optionally tapering. Hoses, rails, horns, limbs.</td></tr>
+          <tr><td><code>blob(shapes, { smooth, detail })</code></td><td>Blend spheres, ellipsoids, capsules and boxes into one smooth surface, or carve with <code>subtract</code>. Characters, animals, rocks.</td></tr>
+        </table>
+<pre class="code" data-lang="ts">const body = loft({
+  from: -2.1, to: 2.1,
+  top:    [[-2.1, 0.85], [-1.6, 0.98], [0.6, 0.95], [2.1, 0.68]],
+  bottom: 0.3,
+  width:  [[-2.1, 1.7], [0, 1.88], [2.1, 1.66]],
+  round: 0.16, roundFront: 0.3, roundBack: 0.25,
+})
+const head = blob([{ sphere: [0, 1.5, 0], radius: 0.26 }, { ellipsoid: [0, 0.95, 0], radii: [0.3, 0.36, 0.22] }], { smooth: 0.09 })</pre>
+
+        <h2 id="models">Models and joints</h2>
+        <p><code>model(blueprint)</code> assembles an object from named parts. Each part has a <code>shape</code>, a <code>material</code>, a <code>parent</code> it moves with, a <code>position</code> for its pivot, and optionally a <code>joint</code>: <code>'hinge'</code> (degrees about an axis), <code>'turn'</code> (about y), <code>'spin'</code> (no limits) or <code>'slide'</code> (metres). <code>mirror: 'x'</code> builds a left/right twin with its children; the same joint value on both gives mirror-image motion. <code>attach</code> puts a part on its parent's surface, seen from a side.</p>
+<pre class="code" data-lang="ts">const arm = model({
+  materials: { paint: { color: '#f2b705' } },
+  default: 'paint',
+  parts: {
+    base:  { shape: lathe([[0.5, 0], [0.5, 0.2], [0.3, 0.3]]), joint: { type: 'turn' } },
+    upper: { parent: 'base', shape: roundedBox(0.2, 0.2, 1.2, 0.05), shapeOffset: [0, 0, 0.6], position: [0, 0.35, 0],
+             joint: { type: 'hinge', axis: 'x', min: -80, max: 10 } },
+    lower: { parent: 'upper', shape: roundedBox(0.15, 0.15, 1, 0.04), shapeOffset: [0, 0, 0.5], position: [0, 0, 1.2],
+             joint: { type: 'hinge', axis: 'x', min: 0, max: 140 } },
+  },
+})
+arm.pose({ base: 45, upper: -40, lower: 90 })
+animate(arm.joints.base, { value: keyframes(app.time, [[0, 0], [2, 90]], { loop: 'pingpong' }) })</pre>
+        <p>Built models expose <code>m.parts</code>, <code>m.meshes</code> and <code>m.joints</code> by name. See the <a href="/examples/view.html?d=excavator">excavator example</a>.</p>
+
+        <h2 id="kit">Kit</h2>
+        <p>Ready-made models, so a scene doesn't start with modelling. Import them from <code>lucent3d/kit</code>.</p>
+<pre class="code" data-lang="ts">import { createApp, path, chaseCamera } from 'lucent3d'
+import { car } from 'lucent3d/kit'
+
+const app = await createApp('#app')
+const road = path([[0, 0, 0], [30, 0, 10], [40, 0, -20], [5, 0, -30]], { closed: true })
+const c = app.add(car({ paint: '#1b4fd6' }))
+c.drive(road, { time: app.time, speed: 14 })   // wheels roll, front wheels steer, body leans
+chaseCamera(app, c)</pre>
+        <h3>car(options)</h3>
+        <p>A sports coupe, 4.3 m long, facing +z with its wheels on the ground at y = 0. Options: <code>paint</code>, <code>headlights</code>, <code>position</code>, <code>rotation</code>. Its geometry is shared, so many cars are cheap.</p>
+        <table>
+          <tr><th>Member</th><th>What it does</th></tr>
+          <tr><td><code>c.drive(path, followOptions)</code></td><td>Follow a path (same options as <code>follow</code>), rolling, steering and leaning by itself. Brake lights come on while it slows down.</td></tr>
+          <tr><td><code>c.paint</code></td><td>The paint material: <code>c.paint.color = '#ffb400'</code>.</td></tr>
+          <tr><td><code>c.headlights</code>, <code>c.brake</code></td><td>Lights on or off. Add your own <code>spotLight</code> for beams on the road.</td></tr>
+          <tr><td><code>c.steer</code>, <code>c.spin</code>, <code>c.bodyPitch</code>, <code>c.bodyRoll</code></td><td>Drive it yourself (e.g. from game physics): steering and lean in radians, <code>spin = metres / Car.WHEEL_RADIUS</code>.</td></tr>
+          <tr><td><code>Car.LENGTH</code>, <code>.WIDTH</code>, <code>.HEIGHT</code>, <code>.WHEEL_RADIUS</code>, <code>.WHEELBASE</code></td><td>Sizes in metres, for placing and spacing.</td></tr>
+        </table>
+
+        <h2 id="games">Games: input and physics</h2>
+        <p><code>input(app)</code> gives named actions over keyboard, mouse and gamepad: <code>held</code>, <code>pressed</code> (once per press, taps never lost), <code>released</code>, <code>axis</code>, a normalised <code>stick()</code>, the pointer, and <code>set()</code> to press from code. <code>physics(app)</code> adds gravity and a floor: <code>world.add(node)</code> makes a static wall or ramp sized from its mesh, <code>{ mass }</code> makes it move, <code>{ shape: 'sphere' }</code> rolls and bounces, <code>{ sensor: true, onEnter }</code> detects pickups, and <code>world.character(node)</code> is a walking player with <code>move</code> and <code>jump</code>. Fixed steps make games replay exactly with <code>app.step</code>. <code>sound(app)</code> plays built-in synthesised effects (coin, jump, hit, explosion…, plus engine and wind loops) with no files, loads your own, and places sounds in 3D. See the <a href="/examples/view.html?d=playground">Playground</a> and <a href="/llms.txt">llms.txt</a> for the full API.</p>
+
+        <h2 id="scene">Scene graph</h2>
+        <p>Everything in a scene is a <code>Node</code> with <code>position</code>, <code>rotation</code> (Euler radians, XYZ), <code>quaternion</code>, <code>scale</code>, <code>visible</code> and <code>children</code>. You can build scenes two ways, and mix them.</p>
+        <h3>Declarative</h3>
+<pre class="code" data-lang="ts">import { group, mesh, sphere, roundedBox, standard } from 'lucent3d'
+
+const robot = group({ position: [0, 0, 0] },
+  mesh({ geometry: roundedBox(1, 1.2, 0.6, 0.1), position: [0, 0.6, 0] }),
+  mesh({ geometry: sphere(0.3), position: [0, 1.55, 0], material: standard({ color: '#ffd23f' }) }),
+)
+app.add(robot)</pre>
+        <h3>Imperative</h3>
+<pre class="code" data-lang="ts">import { Mesh, Group, sphere, standard } from 'lucent3d'
+
+const ball = new Mesh(sphere(0.5), standard({ color: 'tomato' }))
+ball.position = [0, 0.5, 0]
+ball.onFrame = (self, { dt }) => { self.rotation[1] += dt }
+app.scene.add(ball)</pre>
+        <p>Every declarative prop accepts a value, a signal, or a getter function, and <code>onFrame(self, info)</code> runs each frame. <code>ref</code> hands you the created node.</p>
+
+        <h2 id="geometry">Geometry</h2>
+        <table>
+          <tr><th>Function</th><th>Notes</th></tr>
+          <tr><td><code>roundedBox(w, h, d, radius, segments)</code></td><td>Rounded edges catch highlights. The one to reach for.</td></tr>
+          <tr><td><code>box(w, h, d)</code></td><td>Sharp-edged box.</td></tr>
+          <tr><td><code>sphere(r, wSeg, hSeg)</code></td><td>UV sphere.</td></tr>
+          <tr><td><code>icosphere(r, detail)</code></td><td>Evenly spaced triangles, best for displacement.</td></tr>
+          <tr><td><code>plane(w, d, segments)</code></td><td>Flat on the XZ floor, facing up.</td></tr>
+          <tr><td><code>cylinder(rTop, rBottom, h, seg)</code></td><td>Set one radius to 0 for a cone.</td></tr>
+          <tr><td><code>torus(R, r)</code>, <code>torusKnot(R, r)</code></td><td>Classics.</td></tr>
+        </table>
+        <p>For custom shapes, use <code>new Geometry(positions, normals, uvs, indices)</code>, or <code>GeometryBuilder</code> and <code>computeNormals</code>.</p>
+
+        <h2 id="materials">Materials</h2>
+<pre class="code" data-lang="ts">standard({
+  color: '#3b6cff',     // hex, hsl(), names, [r,g,b] linear, a Color, a signal, or a shader graph
+  roughness: 0.4,       // 0 mirror → 1 matte
+  metalness: 0,         // 0 dielectric → 1 metal
+  clearcoat: 1,         // lacquer layer
+  clearcoatRoughness: 0.03,
+  emissive: '#ff2e88', emissiveIntensity: 4,  // glows with bloom
+  opacity: 0.5, transparent: true,
+  side: 'double',
+  map, normalMap, metalRoughnessMap, emissiveMap,
+  flatShading: true,
+})</pre>
+        <p><code>unlit({ color })</code> ignores lighting; colors brighter than 1 glow under bloom. Ready-made looks save tuning time:</p>
+<pre class="code" data-lang="ts">looks.plastic('#e8e8e8')  looks.matte()  looks.metal()  looks.brushed()  looks.chrome()
+looks.gold()  looks.carPaint('#c4002b')  looks.ceramic()  looks.glow('#ff2e88', 6)</pre>
+
+        <h2 id="shaders">Shader graphs</h2>
+        <p>Material slots take shader expressions as well as constants. Expressions are typed TypeScript values. Lucent compiles them to WGSL, shares repeated nodes as one <code>let</code>, and rejects type mistakes such as adding a <code>vec2f</code> to a <code>vec3f</code> when you build the graph, not at draw time.</p>
+<pre class="code" data-lang="ts">import { noise, position, time, uniform, mix, color, smoothstep } from 'lucent3d/shader'
+
+const wave = noise(position.mul(2).add(time.mul(0.3)))
+standard({
+  color: mix(color('#1d4ed8'), color('#ff2e88'), smoothstep(-0.5, 0.5, wave)),
+  displacement: wave.mul(uniform(amount)),   // amount = signal(0.2)
+})</pre>
+        <h3>Slots</h3>
+        <table>
+          <tr><th>Slot</th><th>Type</th><th>Stage</th></tr>
+          <tr><td><code>color</code>, <code>emissive</code></td><td>vec3</td><td>fragment</td></tr>
+          <tr><td><code>roughness</code>, <code>metalness</code>, <code>opacity</code></td><td>f32</td><td>fragment</td></tr>
+          <tr><td><code>displacement</code></td><td>f32, along the normal</td><td>vertex (normals are rebuilt for you)</td></tr>
+        </table>
+        <h3>Inputs</h3>
+        <p><code>uv</code>, <code>position</code> (object space), <code>normal</code> (object space in displacement, world space elsewhere), <code>worldPosition</code>, <code>viewDir</code>, <code>time</code>, <code>instanceIndex</code>, <code>instanceColor</code>, <code>screenUV</code>.</p>
+        <h3>Functions</h3>
+        <p>Constructors: <code>float</code>, <code>vec2</code>, <code>vec3</code>, <code>vec4</code>, <code>color</code>, <code>uniform</code>. Math: <code>sin cos tan abs fract floor sqrt exp sign saturate normalize length distance dot cross pow min max step clamp mix smoothstep</code>. Patterns: <code>noise</code> (simplex), <code>fbm</code>, <code>voronoi</code>, <code>palette</code> (cosine gradients), <code>fresnel</code>.</p>
+        <p>Every expression also chains: <code>.add .sub .mul .div .neg .sin .cos .abs .fract .pow .min .max .clamp .mix .remap .length .dot .normalize .saturate</code>, plus swizzles <code>.x .y .z .w .xy .xz .xyz .rgb</code>.</p>
+        <p class="note"><b>Uniforms</b> take a number, array, color or a signal of one, and update every frame with no shader rebuild. A material can use up to 8.</p>
+
+        <h2 id="signals">Signals</h2>
+<pre class="code" data-lang="ts">import { signal, computed, effect, batch } from 'lucent3d'
+
+const hue = signal(0.9)
+const tint = computed(() => hsl(hue.value, 0.8, 0.6))
+
+mesh({ geometry, material: standard({ color: tint }) })   // follows hue
+hue.value = 0.3                                            // the material updates
+
+effect(() => console.log(hue.value))   // re-runs on change; returns a dispose function
+batch(() => { a.value = 1; b.value = 2 })   // effects run once</pre>
+        <p>Props read signals when you pass the signal itself or a getter (<code>() =&gt; ...</code>). Getters can read several signals at once, including <code>app.time</code>.</p>
+
+        <h2 id="lighting">Lighting</h2>
+        <p>Light comes from two places that work together: the <b>environment</b> (image-based light, from an HDRI or a built-in studio) and <b>lights</b> you place in the scene. Both are physically based, so a scene lit with an HDRI and a few lamps looks consistent without tuning.</p>
+
+        <h3 id="environment">Environment</h3>
+<pre class="code" data-lang="ts">createApp('#app', { environment: '/hdri/studio.hdr' })   // any .hdr, e.g. from polyhaven.com
+app.setEnvironment('sunset')                               // or a preset
+app.setEnvironment({                                       // or compose your own
+  hdri: '/hdri/venice.hdr', rotation: 90, intensity: 1.2,
+  softboxes: [{ direction: [-1, 1, 1], size: [0.4, 0.3], color: 'white', intensity: 8 }],
+})</pre>
+        <p>The environment is baked on the GPU into a cubemap prefiltered with GGX importance sampling, plus L2 spherical harmonics for diffuse light. Light panels (<code>softboxes</code>) can be added on top of an HDRI, which is handy for placing a reflection exactly where a product needs it.</p>
+        <p class="note"><b>Automatic key light.</b> When you load an HDRI, Lucent finds its dominant light (the sun, or a studio's main softbox) and measures its direction, color, illuminance and angular size. It turns that into a shadow-casting light and removes it from the ambient light, so it isn't counted twice. HDRI scenes get correct shadows with no setup. Pass <code>sunDirection</code> to turn this off.</p>
+
+        <h3 id="lights">Lights</h3>
+        <table>
+          <tr><th>Light</th><th>Shape</th><th>Shadows</th></tr>
+          <tr><td><code>sun({ angle })</code></td><td>Disk of <code>angle</code> degrees (0.53 is the real sun)</td><td>Cascaded (1–4), on by default</td></tr>
+          <tr><td><code>pointLight({ radius })</code></td><td>Sphere</td><td>Cube shadows, <code>castShadow: true</code></td></tr>
+          <tr><td><code>spotLight({ angle, penumbra, radius })</code></td><td>Sphere, in a soft cone</td><td>On by default</td></tr>
+          <tr><td><code>areaLight({ width, height })</code></td><td>Rectangle (softbox, window, LED panel), shows a glowing panel</td><td><code>castShadow: true</code></td></tr>
+        </table>
+        <p>Every light takes <code>color</code> or <code>temperature</code> (Kelvin: 1900 candle, 2700 bulb, 5500 noon, 6500 overcast) and an <code>intensity</code>. Size matters: a bigger light gives broader, softer highlights and softer shadows, as it does in a photo studio. Area and sphere lights use representative-point shading with energy normalization; rectangles use the exact Lambert form factor for diffuse.</p>
+<pre class="code" data-lang="ts">app.add(
+  areaLight({ temperature: 3200, intensity: 14, width: 1.6, height: 0.9, position: [1, 3, 1.5], target: [0, 0, 0], castShadow: true }),
+  spotLight({ color: '#ff3d8b', intensity: 60, angle: 22, penumbra: 0.6, position: [2.6, 3.4, -1.6], target: [0, 0, 0] }),
+  pointLight({ temperature: 2400, intensity: 1.6, radius: 0.06, position: [0.9, 0.55, 1.2], castShadow: true, bulb: true }),
+)</pre>
+
+        <h3 id="shadows">Shadows</h3>
+        <p>All shadows use <b>PCSS</b> (percentage-closer soft shadows). Lucent searches for the blocker, works out the penumbra from the light's real size, then filters. Shadows are sharp where an object touches the ground and soften with distance, like real ones. The sun uses cascaded shadow maps that are texel-snapped (no shimmering when the camera moves) and blended across cascade borders, and never stretch further than your shadow casters. Tune per light with <code>light.shadow</code>: <code>mapSize</code>, <code>bias</code>, <code>normalBias</code>, <code>cascades</code>, <code>distance</code>, <code>softness</code>.</p>
+
+        <h3 id="ao">Ambient occlusion</h3>
+        <p>GTAO (ground-truth ambient occlusion) runs on a depth and normal prepass at half resolution, then is upsampled with a depth-aware filter. It darkens only indirect light: a light shining straight into a crevice still lights it. It also drives specular occlusion, so reflections don't leak into corners. Set <code>ao: { radius, intensity }</code> or <code>ao: false</code>.</p>
+
+        <h3 id="many-lights">Many lights</h3>
+        <p>Point, spot and area lights are sorted into a 16×9×24 grid of view-space clusters by a compute shader every frame, so each pixel only shades the lights that can reach it. Hundreds of lights run in real time. See the <a href="/examples/view.html?d=many-lights">512 lights</a> example.</p>
+
+        <h3 id="linking">Light linking</h3>
+<pre class="code" data-lang="ts">const rim = spotLight({ layers: 0b10, ... })   // this light is on layer 2
+hero.lightMask = 0b11                            // the hero gets layers 1 and 2
+background.lightMask = 0b01                      // the background ignores the rim light</pre>
+
+        <h3 id="materials-light">How surfaces respond</h3>
+        <p>GGX specular with height-correlated Smith visibility and a precomputed DFG table, plus <b>multiple-scattering energy compensation</b> (rough metals don't go dark), <b>specular anti-aliasing</b> (no sparkling on curved, shiny surfaces), horizon and specular occlusion, and a clearcoat layer. <code>specularIntensity</code> scales the reflectance of non-metals.</p>
+
+        <h2 id="instancing">Instancing</h2>
+<pre class="code" data-lang="ts">instanced({
+  geometry: roundedBox(0.2, 0.2, 0.2, 0.04),
+  count: 10_000,
+  animate: true,                       // re-run each() every frame
+  each: (i, { time }) => ({
+    position: [i % 100 - 50, Math.sin(time + i) * 0.5, Math.floor(i / 100) - 50],
+    color: hsl(i / 10_000, 0.7, 0.55),
+  }),
+})</pre>
+        <p>Or call <code>setTransformAt(i, position, rotation, scale)</code> and <code>setColorAt(i, color)</code> on an <code>InstancedMesh</code>. All instances go out in a single draw call.</p>
+
+        <h2 id="events">Pointer events</h2>
+<pre class="code" data-lang="ts">mesh({
+  geometry: sphere(0.5),
+  onClick: (hit) => console.log(hit.point, hit.instance),
+  onPointerEnter: () => (hovered.value = true),
+  onPointerLeave: () => (hovered.value = false),
+})</pre>
+        <p>Hits are ray-cast against triangles, once per frame, and only for meshes that have handlers. The cursor turns into a pointer over clickable meshes. Instanced meshes report <code>hit.instance</code>.</p>
+
+        <h2 id="gltf">glTF models</h2>
+<pre class="code" data-lang="ts">import { loadGLTF, fitToGround } from 'lucent3d'
+
+const { scene, meshes, materials } = await loadGLTF('/models/BoomBox.glb')
+app.add(fitToGround(scene, 1.6))   // largest side 1.6, standing on y = 0</pre>
+        <p>Supported: GLB and glTF (embedded or external buffers), the node hierarchy, PBR metallic-roughness with base color, normal, metal-roughness, occlusion (when packed with metal-roughness) and emissive maps, <code>KHR_materials_emissive_strength</code>, and alpha blend. Not yet supported: Draco and meshopt compression, skinning, morph targets, animation.</p>
+
+        <h2 id="textures">Textures</h2>
+<pre class="code" data-lang="ts">const wood = await loadTexture('/wood.jpg', { repeat: [4, 4] })
+const grid = checkerTexture('#eee', '#ccc', 8)
+const label = canvasTexture(512, 512, (ctx) => { ctx.fillText('Hi', 20, 40) })</pre>
+        <p>Options: <code>srgb</code> (default true; turn it off for data maps), <code>wrap</code>, <code>mipmaps</code>, <code>nearest</code> and <code>repeat</code>. Mipmaps are generated on the GPU.</p>
+
+        <h2 id="renderer">Renderer & post</h2>
+        <p>Use <code>Renderer</code> directly to own the loop:</p>
+<pre class="code" data-lang="ts">import { Renderer, Scene, PerspectiveCamera } from 'lucent3d'
+
+const renderer = await Renderer.create({ canvas })
+const scene = new Scene('studio'), camera = new PerspectiveCamera()
+renderer.post.toneMapping = 'agx'
+function frame(t) { renderer.render(scene, camera, t / 1000); requestAnimationFrame(frame) }
+requestAnimationFrame(frame)</pre>
+        <p>A frame is a shadow pass, then an MSAA HDR pass (background, opaque, ground, transparent sorted back to front), then a bloom mip chain, then one composite pass that applies tone mapping, vignette and grain. <code>renderer.info</code> reports draw calls, triangles and CPU time.</p>
+
+        <h2 id="support">Browser support</h2>
+        <p>Lucent needs WebGPU: Chrome and Edge 113+, Safari 26+, and Firefox 141+ on Windows. There is no WebGL fallback by design. When WebGPU is missing, <code>createApp</code> shows a short message in the container and rejects with <code>WebGPUUnsupportedError</code>. Check ahead with <code>isWebGPUSupported()</code>.</p>
+      </article>
+    </div>
+  </div>
+</body>
+</html>

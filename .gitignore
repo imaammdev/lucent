@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-site/
 shots/
 *.log
 .DS_Store
