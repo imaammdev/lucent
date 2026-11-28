@@ -42,3 +42,4 @@ export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';
 
 export const VERSION = '0.2.0';
+export { GltfClip, GltfMorph, type ClipPlayOptions, type GltfTrack, type GltfPath, type GltfInterpolation } from './loaders/gltf-anim.js';

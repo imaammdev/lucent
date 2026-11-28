@@ -97,6 +97,8 @@ Lights (all optional; positions in metres; intensity is physical-ish, try 5–50
 - `sun({ position, target, intensity, angle })` for a second directional light. `temperature` is Kelvin (2700 warm … 6500 daylight).
 
 Models: `const { scene } = await loadGLTF('/model.glb'); fitToGround(scene, 2); app.add(scene)`.
+- Animated models (skins, morph targets and clips load with the model): `const robot = await loadGLTF('/robot.glb'); app.add(robot.scene); robot.play('Walk')`. Later `robot.play('Run', { fade: 0.4, speed: 1.2 })` crossfades; `robot.stop({ fade: 0.5 })` returns to the rest pose. Options: `loop` (default true), `speed`, `fade` (seconds; default 0.3 when a clip is already playing), `at` (scene time to start, to script a film: `robot.play('Wave', { at: 4 })`), `from` (seconds into the clip). Clips follow `app.time`, so `seek` and video rendering are exact. `robot.animations` lists `{ name, duration }`; `robot.current` is the clip playing. Unknown names throw with the list of clips.
+- Morph targets (blend shapes): `robot.morphs[0].set('smile', 1)` or edit `morph.weights[i]`; clips with a weights channel animate them.
 
 How the scene graph behaves:
 - Children follow their parent: meshes and lights (a `pointLight` inside a moving `group` moves with it).

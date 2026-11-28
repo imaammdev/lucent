@@ -3,24 +3,37 @@ import { StandardMaterial } from '../material/material.js';
 import { Texture } from '../material/texture.js';
 import { Color } from '../math/color.js';
 import { m4 } from '../math/mat4.js';
+import { quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 import { Group, Node } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
+import { skinVertices } from '../scene/skin.js';
+import { GltfAnimator, GltfClip, GltfMorph, type ClipPlayOptions, type GltfInterpolation, type GltfPath, type GltfTrack } from './gltf-anim.js';
 
-/* A compact glTF 2.0 / GLB loader: meshes, node hierarchy, PBR materials and textures. */
+/* A compact glTF 2.0 / GLB loader: meshes, node hierarchy, PBR materials, textures, skins, morph targets and animations. */
 
 interface GltfJson {
   asset: { version: string };
   scene?: number;
   scenes?: { nodes?: number[] }[];
   nodes?: {
-    name?: string; mesh?: number; children?: number[]; matrix?: number[];
-    translation?: number[]; rotation?: number[]; scale?: number[];
+    name?: string; mesh?: number; skin?: number; children?: number[]; matrix?: number[];
+    translation?: number[]; rotation?: number[]; scale?: number[]; weights?: number[];
   }[];
-  meshes?: { name?: string; primitives: { attributes: Record<string, number>; indices?: number; material?: number; mode?: number }[] }[];
+  meshes?: {
+    name?: string; weights?: number[]; extras?: { targetNames?: string[] };
+    primitives: { attributes: Record<string, number>; indices?: number; material?: number; mode?: number; targets?: Record<string, number>[] }[];
+  }[];
   accessors?: {
     bufferView?: number; byteOffset?: number; componentType: number; count: number;
-    type: string; normalized?: boolean; sparse?: unknown;
+    type: string; normalized?: boolean;
+    sparse?: { count: number; indices: { bufferView: number; byteOffset?: number; componentType: number }; values: { bufferView: number; byteOffset?: number } };
+  }[];
+  skins?: { name?: string; joints: number[]; inverseBindMatrices?: number; skeleton?: number }[];
+  animations?: {
+    name?: string;
+    channels: { sampler: number; target: { node?: number; path: string } }[];
+    samplers: { input: number; output: number; interpolation?: string }[];
   }[];
   bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }[];
   buffers?: { uri?: string; byteLength: number }[];
@@ -45,10 +58,29 @@ interface GltfJson {
 }
 
 export interface GltfResult {
-  /** The root node; add it to your scene. */
+  /** The root node; add it to your scene. It also drives the animations each frame. */
   scene: Group;
   meshes: Mesh[];
   materials: StandardMaterial[];
+  /** The file's animation clips (name, duration). Play one with `play(name)`. */
+  animations: GltfClip[];
+  /** Nodes with morph targets (blend shapes): set `morph.weights[i]` or `morph.set('smile', 1)`. */
+  morphs: GltfMorph[];
+  /**
+   * Start an animation clip by name (or index), crossfading from what was playing:
+   * `result.play('Walk')`, later `result.play('Run', { fade: 0.4, speed: 1.2 })`. Loops by default.
+   * Driven by the app's time, so `seek(t)` and video rendering are exact.
+   */
+  play(clip: string | number, options?: ClipPlayOptions): GltfClip;
+  /** Fade back to the rest pose: `stop({ fade: 0.5 })`. */
+  stop(options?: { fade?: number; at?: number }): void;
+  /** Name of the clip playing now (the most recently started one), or null. */
+  readonly current: string | null;
+  /**
+   * Pose the model for scene time `time`. The scene root calls this every frame once added to an app;
+   * call it yourself only when rendering without one.
+   */
+  update(time: number): void;
 }
 
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -100,31 +132,43 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
     return new Uint8Array(buffers[v.buffer], v.byteOffset ?? 0, v.byteLength);
   };
 
+  const readValue = (dv: DataView, o: number, type: number, normalized?: boolean): number => {
+    switch (type) {
+      case 5126: return dv.getFloat32(o, true);
+      case 5125: return dv.getUint32(o, true);
+      case 5123: { const x = dv.getUint16(o, true); return normalized ? x / 65535 : x; }
+      case 5122: { const x = dv.getInt16(o, true); return normalized ? Math.max(x / 32767, -1) : x; }
+      case 5121: { const x = dv.getUint8(o); return normalized ? x / 255 : x; }
+      case 5120: { const x = dv.getInt8(o); return normalized ? Math.max(x / 127, -1) : x; }
+      default: throw new Error(`[lucent] unsupported accessor component type ${type}`);
+    }
+  };
+  const SIZES: Record<number, number> = { 5126: 4, 5125: 4, 5123: 2, 5122: 2, 5121: 1, 5120: 1 };
+  const viewData = (view: number, byteOffset = 0) => {
+    const v = json.bufferViews![view];
+    return { dv: new DataView(buffers[v.buffer], (v.byteOffset ?? 0) + byteOffset), stride: v.byteStride };
+  };
+
   const readAccessor = (index: number): Float32Array | Uint32Array => {
     const a = json.accessors![index];
-    if (a.sparse) console.warn('[lucent] sparse glTF accessors are not supported; using base values');
     const n = COMPONENTS[a.type];
     const isIndex = a.type === 'SCALAR' && (a.componentType === 5125 || a.componentType === 5123 || a.componentType === 5121) && !a.normalized;
     const out = isIndex ? new Uint32Array(a.count * n) : new Float32Array(a.count * n);
-    if (a.bufferView === undefined) return out;
-    const v = json.bufferViews![a.bufferView];
-    const size = { 5126: 4, 5125: 4, 5123: 2, 5122: 2, 5121: 1, 5120: 1 }[a.componentType]!;
-    const stride = v.byteStride ?? size * n;
-    const dv = new DataView(buffers[v.buffer], (v.byteOffset ?? 0) + (a.byteOffset ?? 0));
-    for (let i = 0; i < a.count; i++) {
-      for (let k = 0; k < n; k++) {
-        const o = i * stride + k * size;
-        let x: number;
-        switch (a.componentType) {
-          case 5126: x = dv.getFloat32(o, true); break;
-          case 5125: x = dv.getUint32(o, true); break;
-          case 5123: x = dv.getUint16(o, true); if (a.normalized) x /= 65535; break;
-          case 5122: x = dv.getInt16(o, true); if (a.normalized) x = Math.max(x / 32767, -1); break;
-          case 5121: x = dv.getUint8(o); if (a.normalized) x /= 255; break;
-          case 5120: x = dv.getInt8(o); if (a.normalized) x = Math.max(x / 127, -1); break;
-          default: throw new Error(`[lucent] unsupported accessor component type ${a.componentType}`);
-        }
-        out[i * n + k] = x;
+    const size = SIZES[a.componentType];
+    if (!size) throw new Error(`[lucent] unsupported accessor component type ${a.componentType}`);
+    if (a.bufferView !== undefined) {
+      const { dv, stride = size * n } = viewData(a.bufferView, a.byteOffset);
+      for (let i = 0; i < a.count; i++) {
+        for (let k = 0; k < n; k++) out[i * n + k] = readValue(dv, i * stride + k * size, a.componentType, a.normalized);
+      }
+    }
+    if (a.sparse) {
+      // Sparse accessors replace some elements (common for morph targets): indices + values side by side.
+      const sp = a.sparse, idx = viewData(sp.indices.bufferView, sp.indices.byteOffset), val = viewData(sp.values.bufferView, sp.values.byteOffset);
+      const isz = SIZES[sp.indices.componentType];
+      for (let j = 0; j < sp.count; j++) {
+        const i = readValue(idx.dv, j * isz, sp.indices.componentType);
+        for (let k = 0; k < n; k++) out[i * n + k] = readValue(val.dv, (j * n + k) * size, a.componentType, a.normalized);
       }
     }
     return out;
@@ -195,7 +239,14 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
 
   // ---- meshes (one Lucent mesh per primitive) ----
   const meshes: Mesh[] = [];
-  const buildMesh = (index: number): Node => {
+  /** Primitives that change shape (skins, morph targets), wired up once every node exists. */
+  type Deformable = {
+    mesh: Mesh; node: number; restP: Float32Array; restN: Float32Array; computedNormals: boolean;
+    targets: { p: Float32Array | null; n: Float32Array | null }[];
+    joints: ArrayLike<number> | null; weights: ArrayLike<number> | null;
+  };
+  const deformables: Deformable[] = [];
+  const buildMesh = (index: number, nodeIndex: number): Node => {
     const def = json.meshes![index];
     const g = new Group();
     g.name = def.name ?? '';
@@ -206,20 +257,48 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
       let indices: Uint32Array;
       if (prim.indices !== undefined) indices = readAccessor(prim.indices) as Uint32Array;
       else indices = Uint32Array.from({ length: count }, (_, i) => i);
-      const normals = prim.attributes.NORMAL !== undefined ? (readAccessor(prim.attributes.NORMAL) as Float32Array) : computeNormals(positions, indices);
+      const hasNormals = prim.attributes.NORMAL !== undefined;
+      const normals = hasNormals ? (readAccessor(prim.attributes.NORMAL) as Float32Array) : computeNormals(positions, indices);
       const uvs = prim.attributes.TEXCOORD_0 !== undefined ? (readAccessor(prim.attributes.TEXCOORD_0) as Float32Array) : new Float32Array(count * 2);
-      const geo = new Geometry(positions, normals, uvs, count > 65535 ? indices : Uint16Array.from(indices));
+      const skinned = json.nodes![nodeIndex].skin !== undefined && prim.attributes.JOINTS_0 !== undefined && prim.attributes.WEIGHTS_0 !== undefined;
+      const deforms = skinned || !!prim.targets?.length;
+      // A deforming mesh keeps its rest shape and draws a copy that's rewritten before each frame.
+      const geo = new Geometry(
+        deforms ? new Float32Array(positions) : positions, deforms ? new Float32Array(normals) : normals,
+        uvs, count > 65535 ? indices : Uint16Array.from(indices),
+      );
       const mesh = new Mesh(geo, prim.material !== undefined ? materials[prim.material] : fallback);
       mesh.name = def.name ?? '';
       meshes.push(mesh);
       g.add(mesh);
+      if (deforms) {
+        let weights: Float32Array | null = null;
+        if (skinned) {
+          weights = readAccessor(prim.attributes.WEIGHTS_0) as Float32Array;
+          for (let i = 0; i < weights.length; i += 4) {
+            const sum = weights[i] + weights[i + 1] + weights[i + 2] + weights[i + 3];
+            if (sum > 0 && Math.abs(sum - 1) > 1e-4) for (let k = 0; k < 4; k++) weights[i + k] /= sum;
+          }
+        }
+        deformables.push({
+          mesh, node: nodeIndex, restP: positions, restN: normals, computedNormals: !hasNormals,
+          targets: (prim.targets ?? []).map((t) => ({
+            p: t.POSITION !== undefined ? (readAccessor(t.POSITION) as Float32Array) : null,
+            n: t.NORMAL !== undefined && hasNormals ? (readAccessor(t.NORMAL) as Float32Array) : null,
+          })),
+          joints: skinned ? readAccessor(prim.attributes.JOINTS_0) : null,
+          weights,
+        });
+      }
     }
     return g.children.length === 1 ? g.children[0] : g;
   };
 
+  const nodeObjects: Node[] = [];
   const buildNode = (index: number): Node => {
     const def = json.nodes![index];
-    const wrapper = def.mesh !== undefined ? buildMesh(def.mesh) : new Group();
+    const wrapper = def.mesh !== undefined ? buildMesh(def.mesh, index) : new Group();
+    nodeObjects[index] = wrapper;
     if (def.name) wrapper.name = def.name;
     if (def.matrix) wrapper.matrix = m4.copy(m4.create(), def.matrix);
     else {
@@ -235,7 +314,126 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
   const sceneDef = json.scenes?.[json.scene ?? 0];
   const rootNodes = sceneDef?.nodes ?? (json.nodes ?? []).map((_, i) => i);
   for (const n of rootNodes) root.add(buildNode(n));
-  return { scene: root, meshes, materials: materials.filter(Boolean) };
+
+  // ---- morph targets: one weight set per node, shared by its primitives ----
+  const morphOf = new Map<number, GltfMorph>();
+  for (const d of deformables) {
+    if (!d.targets.length || morphOf.has(d.node)) continue;
+    const nodeDef = json.nodes![d.node], meshDef = json.meshes![nodeDef.mesh!];
+    const names = d.targets.map((_, i) => meshDef.extras?.targetNames?.[i] ?? String(i));
+    morphOf.set(d.node, new GltfMorph(nodeObjects[d.node], names, nodeDef.weights ?? meshDef.weights ?? []));
+  }
+
+  // ---- skins and morphs deform on the CPU before each draw, like model() skins ----
+  for (const d of deformables) {
+    const skinDef = d.joints ? json.skins?.[json.nodes![d.node].skin!] : undefined;
+    const joints = skinDef ? skinDef.joints.map((j) => nodeObjects[j]) : [];
+    const missing = joints.some((j) => !j);
+    if (skinDef && missing) {
+      console.warn(`[lucent] skin "${skinDef.name ?? ''}" has joints outside the loaded scene; ${d.mesh.name || 'the mesh'} is drawn unskinned`);
+    }
+    const skin = skinDef && !missing ? skinDef : undefined;
+    const morph = morphOf.get(d.node);
+    if (!skin && !morph) continue;
+    const ibm = skin?.inverseBindMatrices !== undefined ? (readAccessor(skin.inverseBindMatrices) as Float32Array) : null;
+    const J = skin ? joints.length : 0;
+    const M = new Float32Array(J * 16), lastM = new Float32Array(J * 16).fill(NaN);
+    const lastW = morph ? morph.weights.map(() => NaN) : [];
+    const geo = d.mesh.geometry, n = geo.vertexCount;
+    const P = morph ? new Float32Array(n * 3) : d.restP, N = morph ? new Float32Array(n * 3) : d.restN;
+    const inv = m4.create(), tmp = m4.create(), cur = m4.create(), id = m4.create();
+    d.mesh.beforeRender = () => {
+      let changed = false;
+      if (skin) {
+        if (!m4.invert(inv, d.mesh.worldMatrix)) return;
+        // Joint matrices in the mesh's frame (a glTF skinned mesh ignores its own node's transform).
+        for (let j = 0; j < J; j++) {
+          m4.multiply(cur, inv, joints[j].worldMatrix);
+          m4.multiply(tmp, cur, ibm ? ibm.subarray(j * 16, j * 16 + 16) : id);
+          for (let k = 0; k < 16; k++) {
+            const v = tmp[k];
+            if (lastM[j * 16 + k] !== v) { changed = true; lastM[j * 16 + k] = v; }
+            M[j * 16 + k] = v;
+          }
+        }
+      }
+      if (morph) {
+        for (let t = 0; t < lastW.length; t++) if (lastW[t] !== morph.weights[t]) { changed = true; lastW[t] = morph.weights[t]; }
+      }
+      if (!changed) return;
+      if (morph) {
+        P.set(d.restP); N.set(d.restN);
+        let anyN = false;
+        d.targets.forEach((t, k) => {
+          const w = morph.weights[k] ?? 0;
+          if (!w) return;
+          if (t.p) for (let i = 0; i < P.length; i++) P[i] += w * t.p[i];
+          if (t.n) { anyN = true; for (let i = 0; i < N.length; i++) N[i] += w * t.n[i]; }
+        });
+        if (d.computedNormals) N.set(computeNormals(P, geo.indices));
+        else if (anyN && !skin) {
+          for (let i = 0; i < N.length; i += 3) {
+            const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
+            N[i] /= l; N[i + 1] /= l; N[i + 2] /= l;
+          }
+        }
+      }
+      if (skin) skinVertices(geo, P, N, d.joints!, d.weights!, M);
+      else {
+        geo.positions.set(P);
+        geo.normals.set(N);
+        geo.changed();
+      }
+    };
+  }
+
+  // ---- animations ----
+  const PATHS = new Set(['translation', 'rotation', 'scale', 'weights']);
+  const clips = (json.animations ?? []).map((anim, ai) => {
+    const tracks: GltfTrack[] = [];
+    for (const ch of anim.channels) {
+      const path = ch.target.path as GltfPath;
+      if (ch.target.node === undefined || !PATHS.has(path)) continue; // e.g. KHR_animation_pointer
+      const node = nodeObjects[ch.target.node];
+      if (!node) continue;
+      const sampler = anim.samplers[ch.sampler];
+      const interpolation = (sampler.interpolation ?? 'LINEAR') as GltfInterpolation;
+      if (interpolation !== 'LINEAR' && interpolation !== 'STEP' && interpolation !== 'CUBICSPLINE') {
+        throw new Error(`[lucent] animation "${anim.name ?? ai}" uses ${interpolation} interpolation; glTF allows LINEAR, STEP or CUBICSPLINE`);
+      }
+      const times = readAccessor(sampler.input) as Float32Array, values = Float32Array.from(readAccessor(sampler.output));
+      let target: Node | GltfMorph = node;
+      if (path === 'weights') {
+        const m = morphOf.get(ch.target.node);
+        if (!m) continue;
+        target = m;
+      } else if (node.matrix) {
+        // Animated nodes move by translation/rotation/scale: split a fixed matrix into those.
+        decompose(node, node.matrix);
+        node.matrix = null;
+      }
+      const size = path === 'rotation' ? 4 : path === 'weights' ? (target as GltfMorph).weights.length : 3;
+      tracks.push({ target, path, interpolation, times, values, size });
+    }
+    return new GltfClip(anim.name || `Animation ${ai}`, tracks);
+  });
+  const animator = new GltfAnimator(clips);
+  root.onFrame = (_, info) => animator.update(info.time);
+
+  return {
+    scene: root, meshes, materials: materials.filter(Boolean), animations: clips, morphs: [...morphOf.values()],
+    play: (clip, options) => animator.play(clip, options),
+    stop: (options) => animator.stop(options),
+    get current() { return animator.current; },
+    update: (time) => animator.update(time),
+  };
+}
+
+function decompose(node: Node, m: ArrayLike<number>) {
+  const sx = Math.hypot(m[0], m[1], m[2]) || 1, sy = Math.hypot(m[4], m[5], m[6]) || 1, sz = Math.hypot(m[8], m[9], m[10]) || 1;
+  node.position = [m[12], m[13], m[14]];
+  node.scale = [sx, sy, sz];
+  node.quaternion = quat.fromAxes([m[0] / sx, m[1] / sx, m[2] / sx], [m[4] / sy, m[5] / sy, m[6] / sy], [m[8] / sz, m[9] / sz, m[10] / sz]);
 }
 
 /**
