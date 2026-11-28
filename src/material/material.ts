@@ -2,6 +2,8 @@ import { Color, type ColorInput } from '../math/color.js';
 import { bind, isSignal, type MaybeReactive } from '../reactive.js';
 import { float, isExpr, type Expr } from '../shader/expr.js';
 import type { Texture } from './texture.js';
+import { checkOptions } from '../options.js';
+import { KEYS } from '../option-keys.js';
 
 export type Side = 'front' | 'back' | 'double';
 /** How a transparent material mixes with what's behind it. 'glass' keeps reflections at full strength. */
@@ -182,8 +184,8 @@ export class UnlitMaterial extends Material {
   }
 }
 
-export const standard = (o?: StandardOptions) => new StandardMaterial(o);
-export const unlit = (o?: MaterialOptions) => new UnlitMaterial(o);
+export const standard = (o?: StandardOptions) => (checkOptions('standard()', o, KEYS.standard), new StandardMaterial(o));
+export const unlit = (o?: MaterialOptions) => (checkOptions('unlit()', o, KEYS.unlit), new UnlitMaterial(o));
 
 /** Common looks, so you don't have to tune numbers. */
 export const looks = {

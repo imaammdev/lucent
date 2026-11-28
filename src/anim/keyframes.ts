@@ -2,6 +2,8 @@
 import { Color, type ColorInput } from '../math/color.js';
 import { effect, read, type MaybeReactive } from '../reactive.js';
 import { ease as easeFn, type Ease } from './ease.js';
+import { checkOptions } from '../options.js';
+import { KEYS } from '../option-keys.js';
 
 /** What keyframes can interpolate: numbers, number tuples (Vec3, Quat…) and colors. */
 export type Animatable = number | readonly number[] | ColorInput;
@@ -46,6 +48,7 @@ const isColorLike = (v: unknown) => typeof v === 'string' || v instanceof Color;
  * Before the first key the first value holds; after the last key the last value holds (unless `loop`).
  */
 export function keyframes<T extends Animatable>(time: MaybeReactive<number>, keys: readonly Key<T>[], options: KeyframeOptions = {}): Keyframes<Animated<T>> {
+  checkOptions('keyframes()', options, KEYS.keyframes);
   if (!keys.length) throw new Error('[lucent] keyframes() needs at least one key, like [[0, 0], [1, 5]].');
   const ks = [...keys].sort((a, b) => a[0] - b[0]);
   const first = ks[0][1];
@@ -110,6 +113,7 @@ export interface TweenOptions {
 
 /** One move from `from` to `to`: `tween(app.time, 0, 1, { start: 1, duration: 0.6, ease: 'back.out' })`. */
 export function tween<T extends Animatable>(time: MaybeReactive<number>, from: T, to: T, options: TweenOptions = {}): Keyframes<Animated<T>> {
+  checkOptions('tween()', options, KEYS.tween);
   const duration = options.duration ?? 1;
   return keyframes(time, [[0, from], [duration, to]], { ease: options.ease, loop: options.loop, delay: options.start ?? 0 });
 }

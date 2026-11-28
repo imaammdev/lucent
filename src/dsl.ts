@@ -11,6 +11,8 @@ import { InstancedMesh, Mesh, type PointerHandler } from './scene/objects.js';
 import { DirectionalLight, PointLight, RectAreaLight, SpotLight, kelvin, type Light } from './scene/lights.js';
 import { Lines, Points, type LinePoints, type PointPositions, type Primitive, type PrimitiveBlending } from './scene/primitives.js';
 import type { Texture } from './material/texture.js';
+import { checkOptions } from './options.js';
+import { KEYS } from './option-keys.js';
 
 type R<T> = MaybeReactive<T>;
 
@@ -61,6 +63,7 @@ let defaultMaterial: StandardMaterial | null = null;
 
 /** A mesh. Every prop can be a value, a signal, or a getter. */
 export function mesh(p: MeshProps): Mesh {
+  checkOptions('mesh()', p, KEYS.mesh);
   const fallback = () => (defaultMaterial ??= new StandardMaterial({ color: '#e8e6e1', roughness: 0.4 }));
   const m = new Mesh(read(p.geometry), (p.material !== undefined ? read(p.material) : undefined) ?? fallback());
   m.own(bind(p.geometry, (g) => (m.geometry = g)));
@@ -77,6 +80,7 @@ export function mesh(p: MeshProps): Mesh {
 
 /** A group of nodes that move together. */
 export function group(p: NodeProps<Group> = {}, ...children: (Node | null | undefined | false)[]): Group {
+  checkOptions('group()', p, KEYS.group);
   const g = applyNodeProps(new Group(), p);
   g.add(...children);
   return g;
@@ -103,6 +107,7 @@ export interface InstancedProps extends Omit<MeshProps, 'onFrame' | 'ref' | 'geo
 
 /** Thousands of copies of a mesh in one draw call. */
 export function instanced(p: InstancedProps): InstancedMesh {
+  checkOptions('instanced()', p, KEYS.instanced);
   const m = new InstancedMesh(p.geometry, p.material ?? new StandardMaterial({ roughness: 0.4 }), p.count);
   const apply = (time: number, dt: number) => {
     for (let i = 0; i < p.count; i++) {
@@ -164,6 +169,7 @@ export interface SunProps extends LightProps<DirectionalLight> {
 
 /** A directional light with soft, contact-hardening shadows. */
 export function sun(p: SunProps = {}): DirectionalLight {
+  checkOptions('sun()', p, KEYS.sun);
   const l = new DirectionalLight();
   if (p.target) l.target = p.target;
   if (p.cascades !== undefined) l.shadow.cascades = p.cascades;
@@ -201,6 +207,7 @@ let panelGeo: Geometry | null = null;
 
 /** A light bulb with a physical radius. Cast shadows with castShadow: true. */
 export function pointLight(p: PointLightProps = {}): PointLight {
+  checkOptions('pointLight()', p, KEYS.pointLight);
   const l = new PointLight();
   l.own(p.range !== undefined ? bind(p.range, (v) => (l.range = v)) : undefined);
   l.own(p.radius !== undefined ? bind(p.radius, (v) => (l.radius = v)) : undefined);
@@ -223,6 +230,7 @@ export interface SpotLightProps extends LightProps<SpotLight> {
 
 /** A cone of light with soft edges and shadows (on by default). */
 export function spotLight(p: SpotLightProps = {}): SpotLight {
+  checkOptions('spotLight()', p, KEYS.spotLight);
   const l = new SpotLight();
   l.own(p.target !== undefined ? bind(p.target, (v) => (l.target = [...v] as Vec3)) : undefined);
   l.own(p.angle !== undefined ? bind(p.angle, (v) => (l.angle = v)) : undefined);
@@ -243,6 +251,7 @@ export interface AreaLightProps extends LightProps<RectAreaLight> {
 
 /** A glowing rectangle (softbox, window, LED panel). Shadows optional. */
 export function areaLight(p: AreaLightProps = {}): RectAreaLight {
+  checkOptions('areaLight()', p, KEYS.areaLight);
   const l = new RectAreaLight();
   l.own(p.target !== undefined ? bind(p.target, (v) => (l.target = [...v] as Vec3)) : undefined);
   l.own(p.width !== undefined ? bind(p.width, (v) => (l.width = v)) : undefined);
@@ -356,6 +365,8 @@ export interface LinesProps extends PrimitiveProps<Lines> {
  * `lines({ points: helix, color: '#ff2e88', width: 3 })`, `lines({ segments: wireframe(torusKnot()) })`.
  */
 export function lines(p: LinesProps): Lines {
+  checkOptions('lines()', p, KEYS.lines);
+  checkOptions('lines() dashed', p.dashed, KEYS.dashed);
   if ((p.points === undefined) === (p.segments === undefined)) {
     throw new Error('[lucent] lines() needs `points` (one connected line through them) or `segments` (separate pairs of points), and not both');
   }
@@ -399,6 +410,7 @@ export interface PointsProps extends PrimitiveProps<Points> {
 
 /** A point cloud: thousands of round dots (or sprites) in one draw call. Unlit; no shadows. */
 export function points(p: PointsProps): Points {
+  checkOptions('points()', p, KEYS.points);
   if (p.positions === undefined) throw new Error('[lucent] points() needs `positions`: an array of [x, y, z] or a Float32Array');
   const n = new Points();
   const shape = () => ({ pos: read(p.positions), cols: p.colors !== undefined ? read(p.colors) : null, sizes: p.sizes !== undefined ? read(p.sizes) : null });

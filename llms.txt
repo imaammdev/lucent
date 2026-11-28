@@ -11,6 +11,7 @@ Packages: `lucent3d` (core), `lucent3d/kit` (ready-made models), `lucent3d/shade
 - Put objects ON the floor: a box of height h sits at `position: [x, h / 2, z]`; the kit car's origin is already on the ground.
 - Animate from time, not by adding up `dt`: `rotation: () => [0, app.time.value * 0.5, 0]`, or `keyframes`, `tween`, `follow`. That makes `seek(t)` and video rendering exact.
 - Use `rng(seed)`, never `Math.random`, so the scene is the same every run.
+- Unknown option names throw, with the likely fix: `mesh() has no option "postion". Did you mean "position"?`, or for `mesh({ roughness })`, "put it in the material". Read the error and apply it; don't guess again.
 - Camera rigs (`chaseCamera`, `orbitCamera`) switch off mouse orbit controls. If you drive the camera yourself with `animate(app.camera, …)`, pass `controls: false` to `createApp`.
 - Colors: CSS hex strings like `'#ff2e88'`, `hsl(h, s, l)` with all three in 0..1, or `Color`.
 - Don't add your own lights for a basic scene: the environment and automatic sun already light it. Add `pointLight`/`spotLight`/`areaLight` for effect.

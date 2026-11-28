@@ -17,6 +17,8 @@ import type { Primitive } from './scene/primitives.js';
 import { Scene, type FogOptions, type GroundOptions, type CloudOptions } from './scene/scene.js';
 import { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
 import { Mirror, type MirrorOptions } from './scene/mirror.js';
+import { checkOptions } from './options.js';
+import { KEYS } from './option-keys.js';
 
 export interface SunOptions {
   intensity?: number;
@@ -403,6 +405,15 @@ export async function resolveEnvironment(env: EnvironmentInput): Promise<Environ
 }
 
 export async function createApp(target: string | HTMLElement, options: AppOptions = {}): Promise<App> {
+  checkOptions('createApp()', options, KEYS.app);
+  checkOptions('createApp() camera', options.camera, KEYS.camera);
+  checkOptions('createApp() sun', options.sun, KEYS.appSun);
+  checkOptions('createApp() bloom', options.bloom, KEYS.bloom);
+  checkOptions('createApp() ao', options.ao, KEYS.ao);
+  checkOptions('createApp() fog', options.fog, KEYS.fog);
+  checkOptions('createApp() ground', options.ground, KEYS.ground);
+  checkOptions('createApp() clouds', options.clouds, KEYS.clouds);
+  checkOptions('createApp() controls', options.controls, KEYS.controls);
   const canvas = resolveTarget(target);
   const envPromise = resolveEnvironment(options.environment ?? 'studio');
   let renderer: Renderer;
