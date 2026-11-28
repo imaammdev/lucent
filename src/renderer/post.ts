@@ -1,4 +1,5 @@
 import { FULLSCREEN } from './wgsl.js';
+import { PostAA, type Antialias, type PostAntialias } from './aa.js';
 
 export type ToneMapping = 'agx' | 'aces' | 'neutral' | 'none';
 
@@ -13,6 +14,12 @@ export interface PostOptions {
   grain?: number;
   /** Sun rays: light shafts streaming from the sun past objects and clouds. 0 (off) … 1 (strong). Default 0. */
   sunRays?: number;
+  /**
+   * Edge smoothing: 'msaa' (default, 4x multisampling), 'fxaa' (fast, a little soft), 'smaa' (sharper, best on
+   * thin high-contrast edges) or 'none'. 'fxaa' and 'smaa' run on the tone-mapped picture and turn MSAA off
+   * unless `samples: 4` is also given.
+   */
+  antialias?: Antialias;
 }
 
 const TONEMAP_IDS: Record<ToneMapping, number> = { none: 0, agx: 1, aces: 2, neutral: 3 };
@@ -157,7 +164,7 @@ fn coc(z: f32) -> f32 {
 
 const COMPOSITE_SHADER = /* wgsl */ `
 ${FULLSCREEN}
-struct P { exposure: f32, bloom: f32, tonemap: f32, vignette: f32, grain: f32, time: f32, transparent: f32, levels: f32 }
+struct P { exposure: f32, bloom: f32, tonemap: f32, vignette: f32, grain: f32, time: f32, transparent: f32, levels: f32, raw: f32, _a: f32, _b: f32, _c: f32 }
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var bloomTex: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -234,6 +241,12 @@ fn hash(p: vec2f) -> f32 {
   c *= mix(1.0, smoothstep(0.95, 0.25, length(q * vec2f(1.0, 0.9))), params.vignette);
   c = saturate(c);
   var out = toSRGB(c);
+  // Feeding the anti-aliasing pass: grain and dithering are added after it.
+  if (params.raw > 0.5) {
+    var a0 = 1.0;
+    if (params.transparent > 0.5) { a0 = saturate(src.a + dot(bloom, vec3f(0.3)) * params.bloom * 4.0); out = min(out, vec3f(a0)); }
+    return vec4f(out, a0);
+  }
   let n = hash(in.pos.xy + fract(params.time) * 97.0) - 0.5;
   out += n * (params.grain * 0.06 + 1.0 / 255.0);
   var a = 1.0;
@@ -260,6 +273,8 @@ export class PostProcess {
   dof = { enabled: false, focus: 5, range: 0.5, blur: 0.5, maxRadius: 0.022 };
   /** @internal set by the renderer each frame. */
   camera = { near: 0.05, far: 500, orthographic: false };
+  /** Post-process anti-aliasing on the tone-mapped picture. ('msaa' is chosen when the renderer is created.) */
+  antialias: PostAntialias = 'none';
   /** Sun rays strength, 0..1. */
   sunRays = 0;
   /** @internal the sun's place on screen (uv), how much it faces the camera (0..1) and its colour. */
@@ -281,12 +296,16 @@ export class PostProcess {
   private upPipeline: GPURenderPipeline;
   private compositePipeline: GPURenderPipeline;
   private sampler: GPUSampler;
+  private compositeLayout: GPUPipelineLayout;
   private levels: Level[] = [];
   private compositeBuf: GPUBuffer;
   private compositeBG: GPUBindGroup | null = null;
   private source: GPUTexture | null = null;
+  private compositeLdrPipeline: GPURenderPipeline | null = null;
+  private ldr: GPUTexture | null = null;
+  private aa: PostAA | null = null;
 
-  constructor(private device: GPUDevice, format: GPUTextureFormat, private black: GPUTexture) {
+  constructor(private device: GPUDevice, private format: GPUTextureFormat, private black: GPUTexture) {
     this.module = device.createShaderModule({ code: BLOOM_SHADER, label: 'lucent bloom' });
     this.compositeModule = device.createShaderModule({ code: COMPOSITE_SHADER, label: 'lucent composite' });
     const bloomLayout = device.createBindGroupLayout({
@@ -309,13 +328,21 @@ export class PostProcess {
         targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } } }],
       },
     });
+    const C = GPUShaderStage.FRAGMENT;
+    this.compositeLayout = device.createPipelineLayout({ bindGroupLayouts: [device.createBindGroupLayout({
+      label: 'lucent composite',
+      entries: [
+        { binding: 0, visibility: C, texture: {} }, { binding: 1, visibility: C, texture: {} },
+        { binding: 2, visibility: C, sampler: {} }, { binding: 3, visibility: C, buffer: {} },
+      ],
+    })] });
     this.compositePipeline = device.createRenderPipeline({
-      layout: 'auto',
+      layout: this.compositeLayout,
       vertex: { module: this.compositeModule, entryPoint: 'vs_fullscreen' },
       fragment: { module: this.compositeModule, entryPoint: 'fs', targets: [{ format }] },
     });
     this.sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-    this.compositeBuf = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.compositeBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
   configure(o: PostOptions) {
@@ -324,6 +351,7 @@ export class PostProcess {
     if (o.vignette !== undefined) this.vignette = o.vignette;
     if (o.grain !== undefined) this.grain = o.grain;
     if (o.sunRays !== undefined) this.sunRays = o.sunRays;
+    if (o.antialias !== undefined) this.antialias = o.antialias === 'msaa' ? 'none' : o.antialias;
     if (o.bloom !== undefined) {
       if (typeof o.bloom === 'boolean') this.bloomEnabled = o.bloom;
       else {
@@ -453,8 +481,13 @@ export class PostProcess {
     this.compositeBG = null;
   }
 
-  render(enc: GPUCommandEncoder, target: GPUTextureView, time: number, transparent: boolean) {
+  /**
+   * Bloom, tone mapping and the finishing passes into `target`. `overlay` draws onto the tone-mapped picture
+   * (selection highlights) before anti-aliasing and grain.
+   */
+  render(enc: GPUCommandEncoder, target: GPUTextureView, time: number, transparent: boolean, overlay?: ((enc: GPUCommandEncoder, ldr: GPUTextureView) => void) | null) {
     if (!this.source) return;
+    const finishing = this.antialias !== 'none' || !!overlay;
     const bloom = this.bloomEnabled && this.levels.length > 1;
     if (bloom) {
       for (const l of this.levels) {
@@ -490,17 +523,38 @@ export class PostProcess {
       new Float32Array([
         this.exposure, bloom ? this.bloomStrength : 0, TONEMAP_IDS[this.toneMapping], this.vignette,
         this.grain, time, transparent ? 1 : 0, this.levels.length,
+        finishing ? 1 : 0, 0, 0, 0,
       ]),
     );
-    const pass = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
-    pass.setPipeline(this.compositePipeline);
+    const src = this.source;
+    if (finishing) {
+      if (!this.ldr || this.ldr.width !== src.width || this.ldr.height !== src.height) {
+        this.ldr?.destroy();
+        // 16-bit keeps gradients smooth until grain and dithering are added at the end.
+        this.ldr = this.device.createTexture({ size: [src.width, src.height], format: 'rgba16float', label: 'lucent ldr', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      }
+      this.compositeLdrPipeline ??= this.device.createRenderPipeline({
+        layout: this.compositeLayout,
+        vertex: { module: this.compositeModule, entryPoint: 'vs_fullscreen' },
+        fragment: { module: this.compositeModule, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+      });
+      this.aa ??= new PostAA(this.device, this.format);
+    }
+    const out = finishing ? this.ldr!.createView() : target;
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: out, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    pass.setPipeline(finishing ? this.compositeLdrPipeline! : this.compositePipeline);
     pass.setBindGroup(0, this.compositeBG);
     pass.draw(3);
     pass.end();
+    if (!finishing) return;
+    overlay?.(enc, out);
+    this.aa!.render(enc, this.ldr!, target, this.antialias, this.grain, time, transparent);
   }
 
   dispose() {
     for (const l of this.levels) l.tex.destroy();
     this.compositeBuf.destroy();
+    this.ldr?.destroy();
+    this.aa?.dispose();
   }
 }

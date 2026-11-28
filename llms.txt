@@ -59,11 +59,13 @@ Options (all optional):
 - `background`: `'environment'` | `'transparent'` | a color. `backgroundBlur`: 0..1.
 - `sunRays`: 0 (default) … 1: light shafts streaming from the sun around objects (trees, buildings, a character against a low sun). They show when the camera looks toward the sun and something partly blocks it; pair with `'sunset'` or `'daylight'`. Change later with `app.renderer.post.sunRays = 0.6`.
 - `ao`: ambient occlusion, default on. `bloom`: `{ strength, radius }` or false. `toneMapping`: `'neutral'` | `'agx'` | `'aces'` | `'none'`. `exposure`, `vignette`, `grain`.
+- `antialias`: `'msaa'` (default: 4x multisampling), `'smaa'` (sharp, the best on thin high-contrast things: wire fences, cables, railings, distant edges; cheaper than MSAA on big canvases), `'fxaa'` (fastest, slightly soft) or `'none'`. `'smaa'`/`'fxaa'` run after tone mapping and switch MSAA off; add `samples: 4` to have both. Switch the post-process one later with `app.renderer.post.antialias = 'fxaa'`. Without MSAA, `lines` and `points` keep at least a 1 px core instead of fading when thinner than a pixel.
 - `autoplay`: default true. With false, frame 0 is drawn and time only moves via `seek`/`step`.
 
 App members:
 - `app.add(...nodes)` returns the first node. `app.remove(...nodes)`.
 - `app.time` (signal, seconds), `app.frame`.
+- `app.highlight({ color, width, glow, pulse, hidden, xray })`: a selection outline (see "Selection outlines").
 - `app.seek(t)`, `app.step(dt)`, `await app.renderAt(t)` (seek and wait for the GPU), `app.play()`, `app.pause()`, `app.playing`, `app.timeScale`.
 - `app.onFrame(({ time, dt, frame }) => …)` returns an unsubscribe function. Use for game logic.
 - `app.camera` (`position`, `target`, `fov`, `orthographic`, `height`), `app.scene`, `app.sun`, `app.controls` (`enabled`), `app.renderer`.
@@ -111,6 +113,24 @@ How the scene graph behaves:
 - HTML overlays (scores, titles, buttons): create elements and append them to `document.body` with `position: fixed`; they show on top of the canvas.
 
 Signals: `signal(v)`, `computed(() => …)`, `effect(() => …)`, `batch(fn)`. `s.value` reads and writes. Props that read signals update automatically.
+
+## Selection outlines (hover and select)
+
+`app.highlight(options)` draws a screen-space outline around chosen objects, on top of the picture (like three.js OutlinePass). It is for showing selection and hover, not part of the look: for a cartoon ink edge use `model({ outline })` / `looks.outline` instead.
+```ts
+const hover = app.highlight({ color: '#ffb000', width: 3 })
+const picked = app.highlight({ color: '#33ccff', width: 2, glow: 0.6, pulse: true, xray: true })
+for (const crate of crates) {
+  crate.onPointerEnter = (e) => hover.select(e.object)       // e.object is the mesh under the pointer
+  crate.onPointerLeave = (e) => hover.remove(e.object)
+  crate.onClick = (e) => picked.select(e.object)
+}
+// or in mesh(): mesh({ …, onPointerEnter: (e) => hover.select(e.object), onPointerLeave: () => hover.clear() })
+```
+- `hl.select(...nodes)` replaces the selection (`hl.select()` clears it), `hl.add(...)`, `hl.remove(...)`, `hl.clear()`, `hl.selected`, `hl.has(node)`. A group or `model()` outlines everything inside it as one shape (select the model, not its parts, to outline a whole character); an `instanced` mesh outlines all its copies.
+- Options (all can be changed later: `hl.color = Color.from('#f00')`, `hl.width = 4`, `hl.enabled = false`): `color` (default `'#ffb000'`), `width` in CSS pixels (default 3), `glow` 0..1 soft halo, `pulse` (`true` or a period in seconds; follows `app.time`, so videos are exact), `hidden`: what the outline looks like where the object is behind something (default: the same colour, faded; a colour; or `false` for nothing), `xray` (`true` or 0..1) tints the hidden parts so you see the object through walls, `renderTargets: true` also draws it in screens and mirrors (default main view only).
+- Use several highlights for different meanings (hover, selected, enemy). `hl.dispose()` removes one.
+- Works with skinned characters, instancing, the orthographic camera and every `antialias` mode. Cut-out (`alphaTest`) materials are outlined as their full card.
 
 ## Modelling shapes (lucent3d)
 
