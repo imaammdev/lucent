@@ -53,7 +53,7 @@ export { Sprites, type SpriteAttributes } from './scene/primitives.js';
 export { Text } from './scene/text.js';
 export { layoutText, type TextAlign, type TextAnchor, type TextLayout, type LayoutOptions } from './text/layout.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export { GltfClip, GltfMorph, type ClipPlayOptions, type GltfTrack, type GltfPath, type GltfInterpolation } from './loaders/gltf-anim.js';
 export { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
 export { RenderTexture } from './material/texture.js';

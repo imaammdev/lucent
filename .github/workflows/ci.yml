@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck, test, build (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Benchmark harness tests
+        run: |
+          npm ci --prefix bench
+          npm test --prefix bench
+
+  render:
+    # Renders every pipeline (meshes, glass, skinning, lines, points, sprites, text, outlines, mirror, render target,
+    # depth of field, SMAA) with WebGPU in headless Chrome on a software GPU. Catches shader compile errors that unit
+    # tests can't. Non-blocking until software WebGPU on hosted runners proves reliable.
+    name: WebGPU render smoke test
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Render smoke scenes
+        run: |
+          node bin/lucent.mjs check test/scenes/smoke-core.ts --at 0.5,2 --out smoke/core
+          node bin/lucent.mjs check test/scenes/smoke-prims.ts --at 0.5,2 --out smoke/prims
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: smoke/
+          if-no-files-found: ignore

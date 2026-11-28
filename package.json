@@ -1,6 +1,6 @@
 {
   "name": "lucent3d",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A WebGPU-first 3D library for the web: typed shaders, reactive scenes, and good-looking defaults.",
   "main": "./dist/index.js",
   "bin": {
