@@ -5,10 +5,12 @@ import type { ColorInput } from './math/color.js';
 import { Color } from './math/color.js';
 import type { Quat } from './math/quat.js';
 import type { Vec3 } from './math/vec3.js';
-import { bind, read, type MaybeReactive } from './reactive.js';
+import { bind, isReactive, read, type MaybeReactive } from './reactive.js';
 import { Group, Node, type FrameCallback } from './scene/node.js';
 import { InstancedMesh, Mesh, type PointerHandler } from './scene/objects.js';
 import { DirectionalLight, PointLight, RectAreaLight, SpotLight, kelvin, type Light } from './scene/lights.js';
+import { Lines, Points, type LinePoints, type PointPositions, type Primitive, type PrimitiveBlending } from './scene/primitives.js';
+import type { Texture } from './material/texture.js';
 
 type R<T> = MaybeReactive<T>;
 
@@ -268,4 +270,135 @@ function panelGeometry(): Geometry {
   const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
   const uv = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]);
   return new GeometryClass(pos, nrm, uv, new Uint16Array([0, 1, 2, 0, 2, 3]));
+}
+
+// ---------------------------------------------------------------- lines and points
+
+interface PrimitiveProps<T extends Primitive> extends NodeProps<T> {
+  /** One colour for everything (multiplied with per-point `colors`). Default white. */
+  color?: R<ColorInput>;
+  /** 0..1. Below 1 it blends (drawn after opaque things). */
+  opacity?: R<number>;
+  /** Blend even at full opacity. */
+  transparent?: boolean;
+  /** 'additive' for glows, sparks and lasers (implies transparent). */
+  blending?: PrimitiveBlending;
+  /** Hidden behind things in front (default true); false draws on top. */
+  depthTest?: boolean;
+  /** Default: on when opaque, off when transparent. */
+  depthWrite?: boolean;
+  /** Fade into the scene's fog. Default true. */
+  fog?: boolean;
+  renderOrder?: number;
+}
+
+function applyPrimitive<T extends Primitive>(n: T, p: PrimitiveProps<T>, what: string): T {
+  n.own(p.color !== undefined ? bind(p.color, (c) => (n.color = Color.from(c))) : undefined);
+  n.own(p.opacity !== undefined ? bind(p.opacity, (v) => {
+    if (!(v >= 0 && v <= 1)) throw new Error(`[lucent] ${what} opacity must be between 0 and 1, got ${v}`);
+    n.opacity = v;
+  }) : undefined);
+  if (p.transparent !== undefined) n.transparent = p.transparent;
+  if (p.blending !== undefined) {
+    if (p.blending !== 'normal' && p.blending !== 'additive') throw new Error(`[lucent] ${what} blending must be 'normal' or 'additive', got ${JSON.stringify(p.blending)}`);
+    n.blending = p.blending;
+  }
+  if (p.depthTest !== undefined) n.depthTest = p.depthTest;
+  if (p.depthWrite !== undefined) n.depthWrite = p.depthWrite;
+  if (p.fog !== undefined) n.fog = p.fog;
+  if (p.renderOrder !== undefined) n.renderOrder = p.renderOrder;
+  return applyNodeProps(n, p);
+}
+
+function positive(what: string, v: number): number {
+  if (!(Number.isFinite(v) && v > 0)) throw new Error(`[lucent] ${what} must be a positive number, got ${v}`);
+  return v;
+}
+
+export interface DashOptions {
+  /** Dash length in metres along the line. Default 0.2. */
+  dash?: number;
+  /** Gap length in metres. Default 0.12. */
+  gap?: number;
+  /** Slide the pattern along the line (metres); animate it for marching ants. */
+  offset?: R<number>;
+}
+
+export interface LinesProps extends PrimitiveProps<Lines> {
+  /** A connected line through these points, or several lines (`[[…], […]]`). Can be a signal or getter: the line follows. */
+  points?: R<LinePoints>;
+  /** Separate segments: points in pairs (start, end, start, end, …), e.g. `wireframe(geometry)`. */
+  segments?: R<readonly Vec3[] | Float32Array>;
+  /** Join the last point back to the first. */
+  closed?: boolean;
+  /** One colour per point; blends along each segment. */
+  colors?: R<readonly ColorInput[]>;
+  /** Width in pixels (default 2), or metres with `worldUnits`. */
+  width?: R<number>;
+  /** Width in metres: the line gets thinner with distance, like a real tube. Default false (pixels). */
+  worldUnits?: boolean;
+  /** Dashed line: `true`, or `{ dash, gap, offset }` in metres. */
+  dashed?: boolean | DashOptions;
+}
+
+/**
+ * Thick lines (any width, in pixels or metres) with round ends and joins. Unlit; no shadows.
+ * `lines({ points: helix, color: '#ff2e88', width: 3 })`, `lines({ segments: wireframe(torusKnot()) })`.
+ */
+export function lines(p: LinesProps): Lines {
+  if ((p.points === undefined) === (p.segments === undefined)) {
+    throw new Error('[lucent] lines() needs `points` (one connected line through them) or `segments` (separate pairs of points), and not both');
+  }
+  const n = new Lines();
+  const source = (p.points ?? p.segments)!;
+  const shape = () => ({ pts: read(source), cols: p.colors !== undefined ? read(p.colors) : null });
+  const apply = ({ pts, cols }: ReturnType<typeof shape>) => {
+    if (p.points !== undefined) n.setPoints(pts as LinePoints, cols, p.closed ?? false);
+    else n.setSegments(pts as readonly Vec3[] | Float32Array, cols);
+  };
+  if (isReactive(source) || isReactive(p.colors)) n.own(bind(shape, apply));
+  else apply(shape());
+  n.own(p.width !== undefined ? bind(p.width, (v) => (n.width = positive('lines width', v))) : undefined);
+  if (p.worldUnits !== undefined) n.worldUnits = p.worldUnits;
+  if (p.dashed) {
+    const d: DashOptions = p.dashed === true ? {} : p.dashed;
+    n.dash = positive('lines dashed.dash', d.dash ?? 0.2);
+    n.gap = d.gap ?? 0.12;
+    if (!(n.gap >= 0)) throw new Error(`[lucent] lines dashed.gap must be 0 or more, got ${d.gap}`);
+    n.own(d.offset !== undefined ? bind(d.offset, (v) => (n.dashOffset = v)) : undefined);
+  }
+  return applyPrimitive(n, p, 'lines');
+}
+
+export interface PointsProps extends PrimitiveProps<Points> {
+  /** Where the points are. Can be a signal or getter: the cloud follows. */
+  positions: R<PointPositions>;
+  /** One colour per point. */
+  colors?: R<readonly ColorInput[]>;
+  /** One size multiplier per point. */
+  sizes?: R<readonly number[]>;
+  /** Diameter: metres (default 0.05), or pixels with `sizeAttenuation: false` (default 4). */
+  size?: R<number>;
+  /** Points further away look smaller (size in metres). Default true; false = fixed pixel size. */
+  sizeAttenuation?: boolean;
+  /** Disc edge: 0 crisp … 1 a soft glow. Default 0.15. */
+  softness?: R<number>;
+  /** An image to draw on each point instead of a disc (its alpha cuts the shape). */
+  map?: Texture;
+}
+
+/** A point cloud: thousands of round dots (or sprites) in one draw call. Unlit; no shadows. */
+export function points(p: PointsProps): Points {
+  if (p.positions === undefined) throw new Error('[lucent] points() needs `positions`: an array of [x, y, z] or a Float32Array');
+  const n = new Points();
+  const shape = () => ({ pos: read(p.positions), cols: p.colors !== undefined ? read(p.colors) : null, sizes: p.sizes !== undefined ? read(p.sizes) : null });
+  const apply = (s: ReturnType<typeof shape>) => n.setPositions(s.pos, s.cols, s.sizes);
+  if (isReactive(p.positions) || isReactive(p.colors) || isReactive(p.sizes)) n.own(bind(shape, apply));
+  else apply(shape());
+  if (p.sizeAttenuation !== undefined) n.sizeAttenuation = p.sizeAttenuation;
+  n.size = n.sizeAttenuation ? 0.05 : 4;
+  n.own(p.size !== undefined ? bind(p.size, (v) => (n.size = positive('points size', v))) : undefined);
+  n.own(p.softness !== undefined ? bind(p.softness, (v) => (n.softness = Math.max(0, Math.min(1, v)))) : undefined);
+  if (p.map) n.map = p.map;
+  return applyPrimitive(n, p, 'points');
 }
