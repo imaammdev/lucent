@@ -35,10 +35,9 @@ jobs:
   render:
     # Renders every pipeline (meshes, glass, skinning, lines, points, sprites, text, outlines, mirror, render target,
     # depth of field, SMAA) with WebGPU in headless Chrome on a software GPU. Catches shader compile errors that unit
-    # tests can't. Non-blocking until software WebGPU on hosted runners proves reliable.
+    # tests can't.
     name: WebGPU render smoke test
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,22 +46,10 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Render smoke scenes
+        env:
+          # Hosted runners have no GPU: WebGPU on Vulkan via SwiftShader (Chrome's software GPU).
+          LUCENT_CHROME_ARGS: --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist
         run: |
-          # Hosted runners have no GPU: find Chrome flags that give WebGPU a working software adapter (SwiftShader).
-          candidates=(
-            "--enable-unsafe-webgpu --enable-unsafe-swiftshader --use-webgpu-adapter=swiftshader --ignore-gpu-blocklist"
-            "--enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist"
-            "--enable-unsafe-webgpu --enable-unsafe-swiftshader --ignore-gpu-blocklist"
-            "--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan --ignore-gpu-blocklist"
-          )
-          for flags in "${candidates[@]}"; do
-            echo "::group::Trying: $flags"
-            if LUCENT_CHROME_ARGS="$flags" node bin/lucent.mjs check test/scenes/smoke-core.ts --at 0.5 --out smoke/probe; then
-              echo "::endgroup::"; echo "Using: $flags"; export LUCENT_CHROME_ARGS="$flags"; found=1; break
-            fi
-            echo "::endgroup::"
-          done
-          if [ -z "$found" ]; then echo "::error::No Chrome flags gave a working WebGPU adapter"; exit 1; fi
           node bin/lucent.mjs check test/scenes/smoke-core.ts --at 0.5,2 --out smoke/core
           node bin/lucent.mjs check test/scenes/smoke-prims.ts --at 0.5,2 --out smoke/prims
       - name: Upload screenshots
