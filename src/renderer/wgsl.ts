@@ -110,6 +110,12 @@ fn lc_irradiance(N0: vec3f) -> vec3f {
   return max(e, vec3f(0.0));
 }
 
+/** Unit vector from P toward the eye. Orthographic cameras (proj[3][3] = 1) see along one direction everywhere. */
+fn lc_toEye(P: vec3f) -> vec3f {
+  if (frame.proj[3][3] > 0.5) { return normalize(vec3f(frame.view[0][2], frame.view[1][2], frame.view[2][2])); }
+  return normalize(frame.cameraPos.xyz - P);
+}
+
 /** Approximate lit floor color, for the studio sweep behind the real floor. */
 fn lc_groundLit() -> vec3f {
   var e = lc_irradiance(vec3f(0.0, 1.0, 0.0)) * frame.env.x;
@@ -716,7 +722,7 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
   let P = in.world;
   let N = vec3f(0.0, 1.0, 0.0);
   let fp = length(fwidth(P.xz));
-  let V = normalize(frame.cameraPos.xyz - P);
+  let V = lc_toEye(P);
   let d = length(P.xz) / frame.bgParams.w;
   let fade = smoothstep(0.2, 1.0, d);
   var s: Surf;
@@ -773,7 +779,8 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
       let dz = textureLoad(sceneDepth, px, 0);
       let vp = frame.invProj * vec4f(0.0, 0.0, dz, 1.0);
       let sceneZ = -vp.z / vp.w;
-      if (dz < 0.99999 && c.w > sceneZ + 0.01 && c.w - sceneZ < max(0.25, t * 0.12)) {
+      let qz = -(frame.view * vec4f(Q, 1.0)).z;
+      if (dz < 0.99999 && qz > sceneZ + 0.01 && qz - sceneZ < max(0.25, t * 0.12)) {
         // Narrow down where the ray crossed the surface, between the last step and this one.
         var lo = t / 1.13;
         var hi = t;
@@ -785,7 +792,7 @@ struct GOut { @builtin(position) clip: vec4f, @location(0) world: vec3f }
           let pm = clamp(vec2i(um * size), vec2i(0), vec2i(size) - 1);
           let dm = textureLoad(sceneDepth, pm, 0);
           let vm = frame.invProj * vec4f(0.0, 0.0, dm, 1.0);
-          if (cm.w > -vm.z / vm.w) { hi = mid; huv = um; } else { lo = mid; }
+          if (-(frame.view * vec4f(P + R * mid, 1.0)).z > -vm.z / vm.w) { hi = mid; huv = um; } else { lo = mid; }
         }
         // Fade at the screen edges, where the ray leaves what the camera saw.
         let edge = min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y));

@@ -182,7 +182,7 @@ ${cut ? `
   let dndx = dpdx(Nraw);
   let dndy = dpdy(Nraw);
 
-  let V = normalize(frame.cameraPos.xyz - in.worldPos);
+  let V = lc_toEye(in.worldPos);
   var N = select(-Nraw, Nraw, front);
   ${flat ? 'N = normalize(cross(dp1, dp2)); N = select(N, -N, dot(N, V) < 0.0);' : ''}
   let Ng = N;
@@ -245,7 +245,7 @@ struct Surf { albedo: vec3f, alpha: f32, rough: f32, metal: f32, emissive: vec3f
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
   let tex = textureSample(mapTex, texSampler, in.uv);
   let texW = fwidth(tex.a);
-  let V = normalize(frame.cameraPos.xyz - in.worldPos);
+  let V = lc_toEye(in.worldPos);
   let N = normalize(in.normal);
   var s: Surf;
   s.albedo = object.color.rgb * in.icolor.rgb * tex.rgb;

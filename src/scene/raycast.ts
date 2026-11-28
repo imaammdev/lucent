@@ -1,6 +1,6 @@
 import { m4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
-import { InstancedMesh, Mesh, type PerspectiveCamera } from './objects.js';
+import { InstancedMesh, Mesh, type Camera } from './objects.js';
 import type { Node } from './node.js';
 
 export interface Ray {
@@ -16,7 +16,7 @@ export interface Hit {
 }
 
 /** Ray from the camera through a point in normalized device coordinates (-1..1). */
-export function rayFromCamera(camera: PerspectiveCamera, ndcX: number, ndcY: number): Ray {
+export function rayFromCamera(camera: Camera, ndcX: number, ndcY: number): Ray {
   const near = m4.transformPoint(camera.inverseViewProjection, [ndcX, ndcY, 0]);
   const far = m4.transformPoint(camera.inverseViewProjection, [ndcX, ndcY, 1]);
   return { origin: near, direction: v3.normalize(v3.sub(far, near)) };

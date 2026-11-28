@@ -123,9 +123,18 @@ export class InstancedMesh extends Mesh {
 
 const tmp = m4.create();
 
-export class PerspectiveCamera extends Node {
-  /** Vertical field of view in degrees. */
+/**
+ * A camera that looks from `position` at `target`. It projects with perspective (`fov`) or orthographically
+ * (`height`: how many world units fit top to bottom); switch any time with `orthographic`. Use the
+ * `PerspectiveCamera` / `OrthographicCamera` shorthands to make one.
+ */
+export class Camera extends Node {
+  /** Parallel projection: no perspective, sized by `height` instead of `fov`. Can change any time. */
+  orthographic = false;
+  /** Vertical field of view in degrees (perspective). */
   fov = 40;
+  /** World units visible from the bottom to the top of the picture (orthographic). Width follows the canvas. */
+  height = 10;
   near = 0.05;
   far = 500;
   /** Point the camera looks at (world space). */
@@ -138,18 +147,50 @@ export class PerspectiveCamera extends Node {
   readonly viewProjection = m4.create();
   readonly inverseViewProjection = m4.create();
 
-  constructor(fov = 40) {
+  constructor() {
     super();
-    this.fov = fov;
     this.position = [3, 2.2, 4.5];
+  }
+
+  /**
+   * Make this an isometric camera: orthographic, looking down at `target` from 45 degrees round and about
+   * 35 degrees up (equal foreshortening on all three axes). `height` is the world units visible top to bottom.
+   */
+  isometric(target: Vec3 = this.target, height = this.height): this {
+    this.orthographic = true;
+    this.height = height;
+    this.target = [...target];
+    const d = Math.max(30, height * 3) / Math.sqrt(3);
+    this.position = [target[0] + d, target[1] + d, target[2] + d];
+    return this;
   }
 
   updateMatrices(aspect: number) {
     this.aspect = aspect;
     m4.lookAt(this.view, this.worldPosition, this.target, this.up);
-    m4.perspective(this.projection, (this.fov * Math.PI) / 180, aspect, this.near, this.far);
+    if (this.orthographic) {
+      const h = Math.max(1e-6, this.height) / 2, w = h * aspect;
+      m4.ortho(this.projection, -w, w, -h, h, this.near, this.far);
+    } else m4.perspective(this.projection, (this.fov * Math.PI) / 180, aspect, this.near, this.far);
     m4.multiply(this.viewProjection, this.projection, this.view);
     m4.invert(this.inverseViewProjection, this.viewProjection);
+  }
+}
+
+/** A perspective camera with a vertical field of view in degrees. */
+export class PerspectiveCamera extends Camera {
+  constructor(fov = 40) {
+    super();
+    this.fov = fov;
+  }
+}
+
+/** An orthographic camera: parallel projection, `height` world units from the bottom to the top of the picture. */
+export class OrthographicCamera extends Camera {
+  constructor(height = 10) {
+    super();
+    this.orthographic = true;
+    this.height = height;
   }
 }
 

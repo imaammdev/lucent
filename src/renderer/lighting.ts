@@ -1,6 +1,6 @@
 import { m4, type Mat4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
-import type { PerspectiveCamera } from '../scene/objects.js';
+import type { Camera } from '../scene/objects.js';
 import { autoRange, type AnyLight } from '../scene/lights.js';
 import { CLUSTER, STRUCTS } from './wgsl.js';
 
@@ -16,8 +16,10 @@ ${STRUCTS}
 @group(0) @binding(3) var<storage, read_write> indices: array<u32>;
 
 fn viewPoint(ndc: vec2f, z: f32) -> vec3f {
-  // Point on the view ray through ndc at view depth z (positive).
-  return vec3f(ndc.x / frame.proj[0][0], ndc.y / frame.proj[1][1], -1.0) * z;
+  // Point on the view ray through ndc at view depth z (positive). Orthographic (proj[3][3] = 1): rays are parallel.
+  let xy = ndc / vec2f(frame.proj[0][0], frame.proj[1][1]);
+  if (frame.proj[3][3] > 0.5) { return vec3f(xy, -z); }
+  return vec3f(xy, -1.0) * z;
 }
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -173,7 +175,7 @@ export class LightSystem {
    * Pack lights (directional first) and compute shadow views.
    * `scene` bounds the shadow casters.
    */
-  prepare(lights: AnyLight[], camera: PerspectiveCamera, scene: Bounds | null) {
+  prepare(lights: AnyLight[], camera: Camera, scene: Bounds | null) {
     const dirs = lights.filter((l) => l.kind === 'directional');
     const locals = lights.filter((l) => l.kind !== 'directional');
     const ordered = [...dirs, ...locals];
@@ -199,15 +201,27 @@ export class LightSystem {
     const sunCaster = dirs.find((l) => l.castShadow);
     const cascadeCount = sunCaster && casters ? Math.max(1, Math.min(4, sunCaster.shadow.cascades)) : 0;
     this.cascades = [0, 0, 0, 0];
+    let cascadeStart = camera.near;
     if (cascadeCount && casters) {
-      const near = camera.near;
-      const reach = v3.distance(camPos, casters.center) + casters.radius;
-      const far = Math.max(near * 2, Math.min(camera.far, sunCaster!.shadow.distance > 0 ? sunCaster!.shadow.distance : reach));
-      for (let i = 1; i <= cascadeCount; i++) {
-        const t = i / cascadeCount;
-        const log = near * Math.pow(far / near, t);
-        const lin = near + (far - near) * t;
-        this.cascades[i - 1] = 0.75 * log + 0.25 * lin;
+      if (camera.orthographic) {
+        // No foreshortening: detail is the same at every depth, so split evenly over the casters' depth range.
+        const fwd = v3.normalize(v3.sub(camera.target, camPos));
+        const mid = v3.dot(v3.sub(casters.center, camPos), fwd);
+        const near = Math.max(camera.near, mid - casters.radius);
+        const dist = sunCaster!.shadow.distance > 0 ? near + sunCaster!.shadow.distance : Infinity;
+        const far = Math.max(near + 1e-3, Math.min(camera.far, mid + casters.radius, dist));
+        cascadeStart = near;
+        for (let i = 1; i <= cascadeCount; i++) this.cascades[i - 1] = near + ((far - near) * i) / cascadeCount;
+      } else {
+        const near = camera.near;
+        const reach = v3.distance(camPos, casters.center) + casters.radius;
+        const far = Math.max(near * 2, Math.min(camera.far, sunCaster!.shadow.distance > 0 ? sunCaster!.shadow.distance : reach));
+        for (let i = 1; i <= cascadeCount; i++) {
+          const t = i / cascadeCount;
+          const log = near * Math.pow(far / near, t);
+          const lin = near + (far - near) * t;
+          this.cascades[i - 1] = 0.75 * log + 0.25 * lin;
+        }
       }
     }
 
@@ -230,7 +244,7 @@ export class LightSystem {
           s[o + 20] = this.views.length;
           u[o + 21] = cascadeCount;
           sunSize = Math.max(sunSize, l.shadow.mapSize);
-          let prev = camera.near;
+          let prev = cascadeStart;
           for (let c = 0; c < cascadeCount; c++) {
             const view = this.cascadeView(camera, prev, this.cascades[c], l.direction, casters, l.shadow.mapSize);
             prev = this.cascades[c];
@@ -322,14 +336,22 @@ export class LightSystem {
   }
 
   /** A stable, texel-snapped orthographic view covering one cascade slice (and nothing beyond the casters). */
-  private cascadeView(camera: PerspectiveCamera, d0: number, d1: number, L: Vec3, casters: Bounds, size: number) {
+  private cascadeView(camera: Camera, d0: number, d1: number, L: Vec3, casters: Bounds, size: number) {
     // Bounding sphere of the frustum slice [d0, d1].
     const fwd = v3.normalize(v3.sub(camera.target, camera.worldPosition));
-    const tanY = Math.tan((camera.fov * Math.PI) / 360);
-    const tanX = tanY * camera.aspect;
-    const t2 = tanX * tanX + tanY * tanY;
-    const m = Math.min(d1, 0.5 * (d0 + d1) * (1 + t2));
-    let radius = Math.sqrt(Math.max((m - d0) ** 2 + d0 * d0 * t2, (d1 - m) ** 2 + d1 * d1 * t2));
+    let m: number, radius: number;
+    if (camera.orthographic) {
+      // The slice is a box: the picture's width and height across, d0..d1 deep.
+      const hy = camera.height / 2, hx = hy * camera.aspect;
+      m = 0.5 * (d0 + d1);
+      radius = Math.sqrt(((d1 - d0) / 2) ** 2 + hx * hx + hy * hy);
+    } else {
+      const tanY = Math.tan((camera.fov * Math.PI) / 360);
+      const tanX = tanY * camera.aspect;
+      const t2 = tanX * tanX + tanY * tanY;
+      m = Math.min(d1, 0.5 * (d0 + d1) * (1 + t2));
+      radius = Math.sqrt(Math.max((m - d0) ** 2 + d0 * d0 * t2, (d1 - m) ** 2 + d1 * d1 * t2));
+    }
     let center = v3.add(camera.worldPosition, v3.scale(fwd, m));
     // Never cover more than the shadow casters themselves.
     if (v3.distance(center, casters.center) + casters.radius <= radius) {

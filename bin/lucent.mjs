@@ -203,7 +203,7 @@ try {
           } else if (n.intensity !== undefined) lights++;
         });
         const r = (v) => v.map((x) => +x.toFixed(2));
-        return { meshes, lights: lights, bounds: meshes ? { min: r(min), max: r(max) } : null, camera: { position: r(app.camera.position), target: r(app.camera.target), fov: app.camera.fov }, environment: app.scene.environment.name ?? null };
+        return { meshes, lights: lights, bounds: meshes ? { min: r(min), max: r(max) } : null, camera: { position: r(app.camera.position), target: r(app.camera.target), fov: app.camera.fov, ...(app.camera.orthographic ? { orthographic: true, height: app.camera.height } : {}) }, environment: app.scene.environment.name ?? null };
       });
       if (!report.scene_info.meshes) report.warnings.push('The scene has no meshes.');
       const finite = (v) => v.every((x) => typeof x === 'number' && Number.isFinite(x));
@@ -247,7 +247,8 @@ try {
         // Which meshes are inside the camera's view, and how much of the frame they cover.
         const info = await page.evaluate(() => {
           const app = window.__lucentApps[0], cam = app.camera, v = cam.view, i = app.renderer.info;
-          const ty = Math.tan((cam.fov * Math.PI) / 360), tx = ty * cam.aspect;
+          // Orthographic: a fixed half-size at every depth (divide by 1 instead of by depth).
+          const ortho = !!cam.orthographic, ty = ortho ? cam.height / 2 : Math.tan((cam.fov * Math.PI) / 360), tx = ty * cam.aspect;
           let visible = 0, coverage = 0;
           app.scene.traverse((n) => {
             if (!n.geometry || !n.visible) return;
@@ -257,7 +258,7 @@ try {
             const x = v[0] * c[0] + v[4] * c[1] + v[8] * c[2] + v[12], y = v[1] * c[0] + v[5] * c[1] + v[9] * c[2] + v[13];
             const d = -(v[2] * c[0] + v[6] * c[1] + v[10] * c[2] + v[14]);
             if (d < -r || d - r > cam.far) return;
-            const dd = Math.max(d, 1e-3), rx = r / (dd * tx), ry = r / (dd * ty);
+            const dd = ortho ? 1 : Math.max(d, 1e-3), rx = r / (dd * tx), ry = r / (dd * ty);
             if (Math.abs(x / (dd * tx)) - rx > 1 || Math.abs(y / (dd * ty)) - ry > 1) return;
             visible++;
             coverage += Math.min(1, (Math.PI * rx * ry) / 4);
@@ -356,7 +357,8 @@ async function inspectModels(page, o, report) {
         const inModel = new Set(); m.traverse((n) => inModel.add(n));
         app.scene.traverse((n) => { if (n.geometry && n.visible && !inModel.has(n)) { n.visible = false; hidden.push(n); } });
       }
-      window.__lucentCam ??= { position: [...cam.position], target: [...cam.target], fov: cam.fov, up: [...cam.up] };
+      window.__lucentCam ??= { position: [...cam.position], target: [...cam.target], fov: cam.fov, up: [...cam.up], orthographic: !!cam.orthographic };
+      cam.orthographic = false;
       if (m) app.scene.updateWorld();
       const W = m ? m.worldMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
       const pt = (p) => [0, 1, 2].map((k) => W[k] * p[0] + W[4 + k] * p[1] + W[8 + k] * p[2] + W[12 + k]);
@@ -482,7 +484,7 @@ async function inspectModels(page, o, report) {
   if (joints.length > MAX) report.warnings.push(`Only the first ${MAX} of ${joints.length} joints are in the joints sheets.`);
   await page.evaluate(() => {
     const app = window.__lucentApps[0], s = window.__lucentCam;
-    if (s) Object.assign(app.camera, { position: s.position, target: s.target, fov: s.fov, up: s.up });
+    if (s) Object.assign(app.camera, { position: s.position, target: s.target, fov: s.fov, up: s.up, orthographic: s.orthographic });
   });
 }
 
@@ -493,7 +495,7 @@ function print(r) {
   if (r.scene_info) {
     const s = r.scene_info;
     console.log(`  scene: ${s.meshes} meshes, ${s.lights} lights${s.bounds ? `, bounds ${JSON.stringify(s.bounds.min)} to ${JSON.stringify(s.bounds.max)}` : ''}`);
-    console.log(`  camera: at ${JSON.stringify(s.camera.position)} looking at ${JSON.stringify(s.camera.target)}, fov ${s.camera.fov}`);
+    console.log(`  camera: at ${JSON.stringify(s.camera.position)} looking at ${JSON.stringify(s.camera.target)}, ${s.camera.orthographic ? `orthographic, height ${s.camera.height}` : `fov ${s.camera.fov}`}`);
   }
   for (const f of r.frames) console.log(`  t=${f.time}s  ${f.file}  ${f.meshesInView} meshes in view covering ${(f.coverage * 100).toFixed(1)}%, ${f.drawCalls} draws, brightness ${f.brightness}`);
   for (const m of r.models ?? []) {

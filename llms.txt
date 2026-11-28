@@ -51,6 +51,7 @@ Options (all optional):
   - `'midnight'`: near-black blue night. Dark materials look black; add lights or glow.
   Studio-like presets (`studio`, `neon`, `midnight`) curve the floor up into a seamless backdrop; outdoor ones (`daylight`, `sunset`, `overcast`, `rainy`, `snowy`) have a real horizon with sky above it. There's no sun disc.
 - `camera`: `{ position, target, fov }`. Default position [3, 2.2, 4.5], fov 40.
+  - Orthographic (no perspective: parallel lines stay parallel, far things don't shrink; for isometric games, maps, diagrams): `{ orthographic: true, height: 10, position, target }`. `height` is how many metres fit from the bottom to the top of the picture (the width follows the canvas); it replaces `fov`. Shortcut: `{ isometric: true, height: 12, target: [0, 0, 0] }` puts an orthographic camera on the classic corner view (45 degrees round, about 35 up). Orbit-controls zoom changes `height` (limits `minHeight`/`maxHeight`, default 0.5..200) instead of moving closer. Switch later with `app.camera.orthographic = true` / `app.camera.height = 8`, or `app.camera.isometric(target, height)`. Shadows, AO, clicks and picking all work; fog is still measured from the camera position, which the isometric shortcut puts about 30 m away, so keep fog density low (or use `height` fog).
 - `controls`: orbit controls with the mouse. Default true. `{ autoRotate: 12 }` spins slowly.
 - `sun`: true | false | `{ intensity, temperature, direction, angle, castShadow }`. `direction` points from the scene toward the sun, e.g. `[1, 0.3, -0.5]` is a low sun (golden hour), `[0, 1, 0]` straight overhead. Intensity around 2–5; `temperature` 2500–3500 for a warm low sun, 5500–6500 for midday. Each preset sets a matching sun, so you rarely need this.
 - `clouds`: the outdoor presets bring drifting clouds (daylight: fair-weather puffs; sunset: warm-lit streaks; overcast, rainy, snowy: a cloud deck). `clouds: false` clears the sky; `clouds: { cover: 0..1, color, speed (m/s, default 12), direction (degrees) }` sets your own, e.g. `{ cover: 0.7 }` for a cloudy day or `{ cover: 0.2, speed: 40 }` for fast time-lapse clouds. Change later with `app.scene.clouds = { cover: 0.9 }` (a storm rolling in).
@@ -65,7 +66,7 @@ App members:
 - `app.time` (signal, seconds), `app.frame`.
 - `app.seek(t)`, `app.step(dt)`, `await app.renderAt(t)` (seek and wait for the GPU), `app.play()`, `app.pause()`, `app.playing`, `app.timeScale`.
 - `app.onFrame(({ time, dt, frame }) => …)` returns an unsubscribe function. Use for game logic.
-- `app.camera` (`position`, `target`, `fov`), `app.scene`, `app.sun`, `app.controls` (`enabled`), `app.renderer`.
+- `app.camera` (`position`, `target`, `fov`, `orthographic`, `height`), `app.scene`, `app.sun`, `app.controls` (`enabled`), `app.renderer`.
 - `await app.setEnvironment('sunset')`, `app.pickAt(clientX, clientY)`, `app.dispose()`.
 
 ## Objects
@@ -401,7 +402,7 @@ Paths: `const road = path([[0,0,0], [20,0,5], [35,0,-10], [10,0,-25]], { closed:
 Cameras:
 - `chaseCamera(app, node, { distance: 7, height: 2.5, angle: 0, side: 0, lookAhead: 3, lookHeight: 1 })`. The camera sits `distance` metres from the node at `angle` degrees around it: 0 behind, 90 on its right side, -90 left, 180 in front. Every option can be a number, getter, signal or keyframes. To swing from behind to the side over 8 s: `angle: tween(app.time, 0, 90, { duration: 8, ease: 'sine.inOut' })`, with `lookAhead: keyframes(app.time, [[0, 3], [8, 0]])` so the view looks down the road at first and is centred on the car at the side. Seen from its right side (90), the car's front points to the right of the frame.
 - `orbitCamera(app, { target: point | node, radius: 8, height: 3, speed: 15, angle: 0, lookHeight: 0.5 })`: circles `target` at `radius` metres, `height` metres above the target, starting at `angle` degrees (0 = on +z, in front) and turning `speed` degrees a second (0 holds still). It looks at the target raised by `lookHeight` metres, so pass `lookHeight: 0` to look exactly at the point.
-- Free camera moves: `createApp(el, { controls: false })`, then `animate(app.camera, { position: keyframes(t, …), target: keyframes(t, …), fov: tween(t, 40, 28) })`.
+- Free camera moves: `createApp(el, { controls: false })`, then `animate(app.camera, { position: keyframes(t, …), target: keyframes(t, …), fov: tween(t, 40, 28) })`. With an orthographic camera animate `height` to zoom (`height: tween(t, 12, 6)`); `shots` poses take `height` too.
 - Cut between shots by switching on time: keep the stop function each rig returns and start another, or compute the camera yourself in `app.onFrame`.
 
 ## Kit (lucent3d/kit)

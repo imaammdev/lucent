@@ -1,4 +1,4 @@
-import type { PerspectiveCamera } from '../scene/objects.js';
+import type { Camera } from '../scene/objects.js';
 import type { Vec3 } from '../math/vec3.js';
 import { v3 } from '../math/vec3.js';
 
@@ -9,6 +9,9 @@ export interface OrbitOptions {
   damping?: number;
   minDistance?: number;
   maxDistance?: number;
+  /** Orthographic cameras zoom by changing `camera.height` (world units on screen) within these. Default 0.5..200. */
+  minHeight?: number;
+  maxHeight?: number;
   /** Polar angle limits in degrees from straight up. Default 5..88 (stays above the floor). */
   minPolar?: number;
   maxPolar?: number;
@@ -18,12 +21,17 @@ export interface OrbitOptions {
   wheel?: boolean;
 }
 
-/** Drag to orbit, right-drag or shift-drag to pan, wheel or pinch to zoom. */
+/**
+ * Drag to orbit, right-drag or shift-drag to pan, wheel or pinch to zoom. With an orthographic camera,
+ * zoom changes `camera.height` (how much fits on screen) instead of moving the camera closer.
+ */
 export class OrbitControls {
   autoRotate = 0;
   damping = 0.88;
   minDistance = 0.5;
   maxDistance = 60;
+  minHeight = 0.5;
+  maxHeight = 200;
   minPolar = 5;
   maxPolar = 88;
   enableZoom = true;
@@ -44,7 +52,7 @@ export class OrbitControls {
   private idleTime = 0;
   private cleanup: (() => void)[] = [];
 
-  constructor(readonly camera: PerspectiveCamera, readonly element: HTMLElement, options: OrbitOptions = {}) {
+  constructor(readonly camera: Camera, readonly element: HTMLElement, options: OrbitOptions = {}) {
     this.set(options);
     this.sync();
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
@@ -99,6 +107,8 @@ export class OrbitControls {
     if (o.damping !== undefined) this.damping = o.damping;
     if (o.minDistance !== undefined) this.minDistance = o.minDistance;
     if (o.maxDistance !== undefined) this.maxDistance = o.maxDistance;
+    if (o.minHeight !== undefined) this.minHeight = o.minHeight;
+    if (o.maxHeight !== undefined) this.maxHeight = o.maxHeight;
     if (o.minPolar !== undefined) this.minPolar = o.minPolar;
     if (o.maxPolar !== undefined) this.maxPolar = o.maxPolar;
     if (o.enableZoom !== undefined) this.enableZoom = o.enableZoom;
@@ -117,7 +127,7 @@ export class OrbitControls {
     const right = v3.normalize(v3.cross(fwd, [0, 1, 0]));
     const up = v3.cross(right, fwd);
     const h = this.element.clientHeight || 1;
-    const scale = (2 * this.radius * Math.tan((c.fov * Math.PI) / 360)) / h;
+    const scale = (c.orthographic ? c.height : 2 * this.radius * Math.tan((c.fov * Math.PI) / 360)) / h;
     this.panV = v3.add(this.panV, v3.add(v3.scale(right, -dx * scale), v3.scale(up, dy * scale)));
   }
 
@@ -141,7 +151,9 @@ export class OrbitControls {
     const f = 1 - k;
     this.theta += this.vTheta * f;
     this.phi += this.vPhi * f;
-    this.radius *= Math.exp(this.vZoom * f);
+    // Orthographic: moving closer changes nothing on screen, so zoom scales the view instead.
+    if (c.orthographic) c.height = Math.max(this.minHeight, Math.min(this.maxHeight, c.height * Math.exp(this.vZoom * f)));
+    else this.radius *= Math.exp(this.vZoom * f);
     c.target = v3.add(c.target, v3.scale(this.panV, f));
     this.vTheta *= k;
     this.vPhi *= k;
@@ -149,7 +161,7 @@ export class OrbitControls {
     this.panV = v3.scale(this.panV, k);
     const rad = Math.PI / 180;
     this.phi = Math.max(this.minPolar * rad, Math.min(this.maxPolar * rad, this.phi));
-    this.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this.radius));
+    if (!c.orthographic) this.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this.radius));
     const s = Math.sin(this.phi);
     c.position = [
       c.target[0] + this.radius * s * Math.sin(this.theta),
