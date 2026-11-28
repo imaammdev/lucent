@@ -53,6 +53,7 @@
     "dist",
     "bin",
     "llms.txt",
+    "docs",
     "README.md",
     "LICENSE"
   ],

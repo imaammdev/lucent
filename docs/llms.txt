@@ -1,0 +1,88 @@
+# Lucent
+
+> WebGPU 3D library in TypeScript for scenes, games and animations (also rendered to video). Good-looking by default: studio lighting, soft shadows, a floor, ambient occlusion, bloom and tone mapping from the first frame. Every prop takes a value, a signal or a getter; all animation is a function of time, so scenes play live and can be seeked and rendered frame by frame.
+
+Packages: `lucent3d` (core), `lucent3d/kit` (ready-made models). ES modules. Needs WebGPU (recent Chrome, Edge, Safari).
+
+This file is the core. Topic files have the details: read one only when the task needs it. They are in `node_modules/lucent3d/docs/`:
+- `app.md`: every `createApp` option (environment presets, sun, clouds, ground patterns, fog, sun rays, anti-aliasing) and App members.
+- `objects.md`: mesh/group/instanced in full, `lines`, `points`, `sprite(s)`, `text` (3D labels), `wireframe`, `morph`, rotations, scene graph, signals.
+- `materials.md`: all material options, glass, glow, cut-outs, textures, lights in detail.
+- `gltf.md`: loading models, animation clips (`play`), morph targets, Draco/KTX2.
+- `animation.md`: keyframes/tween in full, paths, `follow`, `chaseCamera`, `orbitCamera`, free camera moves.
+- `shapes.md`: lathe, loft, extrude, sweep, blob, buildings (modelling custom objects).
+- `model.md`: `model()` blueprints with parts and joints (vehicles, machines, robots, furniture).
+- `characters.md`: people with `humanoid()` + `motion()` (walk, wave, sit, gestures, faces).
+- `kit.md`: `car()`, trees, forests, plants. `weather.md`: rain, snow.
+- `games.md`: keyboard/gamepad input, physics, sound. `video.md`: render to MP4.
+- `screens.md`: `app.renderTarget` (TV screens, cameras) and `app.mirror`. `highlight.md`: selection/hover outlines.
+- `recipes.md`: particles, car + chase camera, turntable, click-to-collect, pop-in titles.
+- `check.md`: all `lucent check` options (`--play`, `--keys`, `--model`).
+
+## Rules that avoid most mistakes
+
+- Units: metres and seconds. Rotations in radians; light cone `angle`, sun `angle` and `fov` in degrees.
+- +y is up; the floor is at y = 0. Models face +z. Facing +z, the right-hand side is -x.
+- Put objects ON the floor: a box of height h sits at `position: [x, h / 2, z]`. Every shape is centred on its origin.
+- Animate from time, not by adding up `dt`: `rotation: () => [0, app.time.value * 0.5, 0]`, or `tween`/`keyframes`. That makes `seek(t)` and video exact.
+- Use `rng(seed)` (`r()`, `r.range(a, b)`), never `Math.random`, so the scene is the same every run.
+- Unknown option names throw with the fix (`mesh() has no option "postion". Did you mean "position"?`; material options passed to `mesh` say to put them in the material). Apply it; don't guess again.
+- Colors: CSS hex `'#ff2e88'`, `hsl(h, s, l)` (the function from `lucent3d`, all three 0..1), or `Color`.
+- Don't add lights for a basic scene: the environment and its sun already light it. Add `pointLight`/`spotLight`/`areaLight` for effect.
+- If you drive the camera yourself (`animate(app.camera, …)` or a rig), pass `controls: false`.
+- After writing a scene, run `npx lucent check scene.ts --at 0,2,5` and open the screenshots. "OK" means it rendered, not that it looks right.
+
+## Minimal scene
+
+```ts
+import { createApp, mesh, roundedBox, sphere, standard, looks } from 'lucent3d'
+
+const app = await createApp('#app', { camera: { position: [3.2, 2.2, 4.4], target: [0, 0.5, 0] } })
+app.add(
+  mesh({
+    geometry: roundedBox(1, 1, 1, 0.12),
+    material: standard({ color: '#ff2e88', roughness: 0.32, clearcoat: 0.6 }),
+    position: [0, 0.5, 0],
+    rotation: () => [0, app.time.value * 0.4, 0],
+  }),
+  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: [-1.15, 0.38, 0.5] }),
+)
+```
+
+`#app` is any element with a size; the canvas fills it.
+
+## createApp(target, options) essentials (all in `app.md`)
+
+- `environment`: `'studio'` (default, products), `'daylight'` (bright outdoor), `'sunset'` (warm, moody), `'overcast'`, `'rainy'`, `'snowy'`, `'neon'` (dark violet; add glow and lights), `'midnight'` (near black).
+- `camera`: `{ position, target, fov }` (default [3, 2.2, 4.5], fov 40). Isometric: `{ isometric: true, height: 12, target }` (`height` = metres visible top to bottom).
+- `controls`: mouse orbit, default true; `{ autoRotate: 12 }`. `ground`: true | false | colour | `{ color, pattern: 'grass' | 'forest' | 'dirt' | 'sand', wet }`. `fog`: `{ density, color, height }`.
+- `bloom: { strength }` (0.2–0.5), `background: 'transparent' | colour`, `autoplay`.
+- App: `app.add(...nodes)` (returns the first), `app.remove`, `app.time` (signal, seconds), `app.onFrame(({ time, dt }) => …)` (returns unsubscribe), `app.camera`, `app.scene`, `app.seek(t)`, `app.pickAt(x, y)`.
+
+## Objects essentials (all in `objects.md`, `materials.md`)
+
+- `mesh({ geometry, material, position, rotation, scale, castShadow, onClick, onPointerEnter, onPointerLeave, onFrame })`.
+- `group(props, ...children)`; `instanced({ geometry, material, count, each: (i, { time }) => ({ position, rotation, scale, color }) })` for many copies.
+- Geometry: `box(w, h, d)`, `roundedBox(w, h, d, r)`, `sphere(r)`, `icosphere(r, detail)`, `plane(w, d)` (flat, facing up), `cylinder(rTop, rBottom, h)` (upright), `torus(r, tube)` (stands like a wheel), `torusKnot(r, tube)`.
+- Materials: `standard({ color, roughness, metalness, emissive, emissiveIntensity, clearcoat, opacity, transparent, map })`, `unlit({ color })`. Presets: `looks.plastic(c)`, `matte(c)`, `metal(c)`, `brushed(c)`, `chrome()`, `gold()`, `carPaint(c)`, `ceramic(c)`, `glow(c, intensity)`, `glass(tint, strength)`, `wet(c)`, `snow()`.
+- Glow: dark `color` + `emissive` with `emissiveIntensity` 0.5–3; add a `pointLight` of the same colour to light the surroundings.
+- Lights: `pointLight({ position, color, intensity: 5–50, range })`, `spotLight({ position, target, angle, intensity: 50–200 })`, `areaLight({ position, target, width, height, intensity: 5–15 })`.
+- Lines and labels: `lines({ points, color, width })`, `points({ positions, size, color })`, `text('Hi', { size: 0.3, position, anchor: 'bottom' })` (faces the camera), `sprite({ map, size })`. All clickable.
+- Textures: `await loadTexture(url)`, `canvasTexture(w, h, (ctx) => …)`, `checkerTexture(a, b, cells)`.
+- Models: `const m = await loadGLTF('/robot.glb'); fitToGround(m.scene, 2); app.add(m.scene); m.play('Walk')`.
+- HTML overlays (scores, titles): append fixed-position elements to `document.body`.
+
+## Animation essentials (all in `animation.md`)
+
+```ts
+const t = app.time
+// keyframes(time, [[seconds, value, ease?], ...], { ease, loop: true | 'pingpong', delay })
+position: keyframes(t, [[0, [0, 0.5, 0]], [2, [3, 0.5, 0]]])
+// tween(time, from, to, { start, duration, ease, loop })
+scale: tween(t, 0, 1, { start: 0.5, duration: 0.6, ease: 'back.out' })
+animate(material, { color: keyframes(t, [[0, '#ff2e88'], [2, '#1b4fd6']]) })
+```
+
+- Values: numbers, number arrays, or colour strings. Eases: `'linear'`, `power1`–`power4`, `sine`, `back`, `elastic`, `bounce`, … with `.in`/`.out`/`.inOut`.
+- Start on an event: `const at = signal(Infinity)`; `scale: tween(t, 1, 0, { start: at, duration: 0.3 })`; `onClick: () => (at.value = t.value)`.
+- Camera rigs: `orbitCamera(app, { target, radius, height, speed })`, `chaseCamera(app, node, { distance, height })`. Paths: `path(points, { closed })`, `follow(node, path, { time: t, speed })`.
