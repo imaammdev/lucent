@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 
 // Chrome flags that turn on WebGPU in headless mode. Vulkan is how Linux (and CI) gets a GPU; on macOS,
 // WebGPU runs on Metal and forcing Vulkan/ANGLE makes headless Chrome lose the device.
-const CHROME_GPU_ARGS = process.platform === 'darwin'
+// LUCENT_CHROME_ARGS (space-separated) replaces these, e.g. for CI machines without a GPU (SwiftShader flags).
+const CHROME_GPU_ARGS = process.env.LUCENT_CHROME_ARGS ? process.env.LUCENT_CHROME_ARGS.split(/\s+/).filter(Boolean) : process.platform === 'darwin'
   ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
   : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'];
 
