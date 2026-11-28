@@ -11,7 +11,26 @@ export interface TextureOptions {
   repeat?: [number, number];
 }
 
-export type TextureSource = ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLImageElement | ImageData;
+/**
+ * Pixels already laid out for the GPU, with their mip levels: raw RGBA8 or block-compressed
+ * (what `loadKTX2` and glTF KTX2 textures produce).
+ */
+export interface TextureData {
+  width: number;
+  height: number;
+  /**
+   * A linear WebGPU format such as 'rgba8unorm', 'bc7-rgba-unorm', 'etc2-rgba8unorm' or
+   * 'astc-4x4-unorm'. Its '-srgb' twin is used when the texture is sRGB.
+   */
+  format: GPUTextureFormat;
+  /** Level 0 first, then each smaller mip (half the size, rounded down, at least 1 pixel). */
+  levels: Uint8Array[];
+}
+
+export type TextureSource = ImageBitmap | HTMLCanvasElement | OffscreenCanvas | HTMLImageElement | ImageData | TextureData;
+
+/** True for `TextureData` (GPU-ready pixels) rather than an image or canvas. */
+export const isTextureData = (s: TextureSource): s is TextureData => 'levels' in s && 'format' in s;
 
 let nextTextureId = 1;
 

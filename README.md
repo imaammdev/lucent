@@ -101,9 +101,9 @@ c.drive(road, { time: app.time, speed: 14 })   // wheels roll and steer, body le
 | Post | Physically based bloom, PBR Neutral / AgX / ACES tone mapping, vignette, grain |
 | Scene | Node graph, declarative factories, instancing, ray-cast pointer events, orbit controls |
 | Geometry | roundedBox, box, sphere, icosphere, plane, cylinder/cone, torus, torusKnot |
-| Loaders | glTF 2.0 / GLB (meshes, hierarchy, PBR textures, skins, morph targets, animation clips with crossfades) |
+| Loaders | glTF 2.0 / GLB (meshes, hierarchy, PBR textures, skins, morph targets, animation clips with crossfades); Draco, meshopt, quantized meshes, KTX2/Basis textures |
 
-Not yet: WebGL fallback (by design), Draco, refraction.
+Not yet: WebGL fallback (by design), refraction.
 
 ## Develop
 

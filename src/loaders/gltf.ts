@@ -1,6 +1,6 @@
 import { computeNormals, Geometry } from '../geometry/geometry.js';
 import { StandardMaterial } from '../material/material.js';
-import { Texture } from '../material/texture.js';
+import { Texture, type TextureSource } from '../material/texture.js';
 import { Color } from '../math/color.js';
 import { m4 } from '../math/mat4.js';
 import { quat } from '../math/quat.js';
@@ -9,6 +9,9 @@ import { Group, Node } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
 import { skinVertices } from '../scene/skin.js';
 import { GltfAnimator, GltfClip, GltfMorph, type ClipPlayOptions, type GltfInterpolation, type GltfPath, type GltfTrack } from './gltf-anim.js';
+import type { DecoderOptions } from './decoders.js';
+import { COMPRESSION_EXTENSIONS, decodeCompressedGltf, meshoptFallbackBuffer } from './gltf-compression.js';
+import { transcodeKTX2 } from './ktx2.js';
 
 /* A compact glTF 2.0 / GLB loader: meshes, node hierarchy, PBR materials, textures, skins, morph targets and animations. */
 
@@ -36,7 +39,7 @@ interface GltfJson {
     samplers: { input: number; output: number; interpolation?: string }[];
   }[];
   bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }[];
-  buffers?: { uri?: string; byteLength: number }[];
+  buffers?: { uri?: string; byteLength: number; extensions?: Record<string, unknown> }[];
   materials?: {
     name?: string;
     pbrMetallicRoughness?: {
@@ -51,7 +54,7 @@ interface GltfJson {
     doubleSided?: boolean;
     extensions?: Record<string, { emissiveStrength?: number }>;
   }[];
-  textures?: { source?: number; sampler?: number }[];
+  textures?: { source?: number; sampler?: number; extensions?: Record<string, { source?: number }> }[];
   images?: { uri?: string; bufferView?: number; mimeType?: string }[];
   samplers?: { wrapS?: number; wrapT?: number; magFilter?: number }[];
   extensionsRequired?: string[];
@@ -84,16 +87,22 @@ export interface GltfResult {
 }
 
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-const SUPPORTED_REQUIRED = new Set(['KHR_materials_emissive_strength']);
+const SUPPORTED_REQUIRED = new Set(['KHR_materials_emissive_strength', ...COMPRESSION_EXTENSIONS]);
 
-export async function loadGLTF(url: string): Promise<GltfResult> {
+/**
+ * Options for `loadGLTF` / `parseGLTF`. `draco` and `ktx2` say where the WASM decoders for
+ * compressed meshes and textures come from (see `setDecoders`).
+ */
+export interface GltfOptions extends DecoderOptions {}
+
+export async function loadGLTF(url: string, options: GltfOptions = {}): Promise<GltfResult> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`[lucent] couldn't load ${url}: ${res.status}`);
   const buf = await res.arrayBuffer();
-  return parseGLTF(buf, new URL(url, location.href).href);
+  return parseGLTF(buf, new URL(url, location.href).href, options);
 }
 
-export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Promise<GltfResult> {
+export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href, options: GltfOptions = {}): Promise<GltfResult> {
   let json: GltfJson;
   let bin: ArrayBuffer | null = null;
   const magic = new Uint32Array(data, 0, 1)[0];
@@ -120,12 +129,15 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
     (json.buffers ?? []).map(async (b, i) => {
       if (!b.uri) {
         if (i === 0 && bin) return bin;
+        const placeholder = meshoptFallbackBuffer(b);
+        if (placeholder) return placeholder;
         throw new Error('[lucent] glTF buffer has no data');
       }
       const r = await fetch(new URL(b.uri, baseUrl).href);
       return r.arrayBuffer();
     }),
   );
+  await decodeCompressedGltf(json, buffers, options); // meshopt, Draco, quantized UV transforms
 
   const viewBytes = (index: number) => {
     const v = json.bufferViews![index];
@@ -190,6 +202,30 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
     }
     return p;
   };
+  // KHR_texture_basisu: KTX2 images, transcoded once each (a plain image is the fallback).
+  const ktx2Cache = new Map<number, Promise<TextureSource>>();
+  const loadKTX2Image = (i: number) => {
+    let p = ktx2Cache.get(i);
+    if (!p) {
+      const img = json.images![i];
+      p = (async () => {
+        const bytes = img.bufferView !== undefined ? viewBytes(img.bufferView) : new Uint8Array(await (await fetch(new URL(img.uri!, baseUrl).href)).arrayBuffer());
+        return transcodeKTX2(bytes, options);
+      })();
+      ktx2Cache.set(i, p);
+    }
+    return p;
+  };
+  const imageOf = (t: NonNullable<GltfJson['textures']>[number]) => t.extensions?.KHR_texture_basisu?.source ?? t.source;
+  const loadTextureSource = (t: NonNullable<GltfJson['textures']>[number]): Promise<TextureSource | null> => {
+    const ktx2 = t.extensions?.KHR_texture_basisu?.source;
+    if (ktx2 === undefined) return t.source === undefined ? Promise.resolve(null) : loadImage(t.source);
+    return loadKTX2Image(ktx2).catch((e: Error) => {
+      if (t.source === undefined) throw e;
+      console.warn(`${e.message}; using the fallback image instead`);
+      return loadImage(t.source);
+    });
+  };
   const textureCache = new Map<string, Promise<Texture | null>>();
   const getTexture = (index: number | undefined, srgb: boolean): Promise<Texture | null> => {
     if (index === undefined) return Promise.resolve(null);
@@ -197,7 +233,8 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
     let p = textureCache.get(key);
     if (!p) {
       const t = json.textures![index];
-      p = t.source === undefined ? Promise.resolve(null) : loadImage(t.source).then((bmp) => {
+      p = loadTextureSource(t).then((bmp) => {
+        if (!bmp) return null;
         const s = t.sampler !== undefined ? json.samplers?.[t.sampler] : undefined;
         const wrap = s?.wrapS === 33071 ? 'clamp' : s?.wrapS === 33648 ? 'mirror' : 'repeat';
         return new Texture(bmp, { srgb, wrap, nearest: s?.magFilter === 9728 });
@@ -228,7 +265,7 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href): Pro
       const ef = m.emissiveFactor ?? [0, 0, 0];
       mat.emissive = new Color(ef[0], ef[1], ef[2]);
       mat.emissiveIntensity = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
-      if (m.occlusionTexture && pbr.metallicRoughnessTexture && json.textures![m.occlusionTexture.index].source === json.textures![pbr.metallicRoughnessTexture.index].source) {
+      if (m.occlusionTexture && pbr.metallicRoughnessTexture && imageOf(json.textures![m.occlusionTexture.index]) === imageOf(json.textures![pbr.metallicRoughnessTexture.index])) {
         mat.occlusionFromMetalRoughness = true;
       }
       mat.name = m.name ?? '';

@@ -15,7 +15,7 @@ export {
   Material, StandardMaterial, UnlitMaterial, standard, unlit, looks,
   type StandardOptions, type MaterialOptions, type Side, type BlendMode, type Slot,
 } from './material/material.js';
-export { Texture, loadTexture, canvasTexture, checkerTexture, type TextureOptions } from './material/texture.js';
+export { Texture, loadTexture, canvasTexture, checkerTexture, type TextureOptions, type TextureData } from './material/texture.js';
 
 export { Node, Group, type FrameInfo, type FrameCallback } from './scene/node.js';
 export { Mesh, InstancedMesh, PerspectiveCamera, type PointerHit, type PointerHandler } from './scene/objects.js';
@@ -38,7 +38,9 @@ export { motion, Motion, type MotionOptions, type Gesture, type Posture } from '
 export { sound, synth, Sound, SYNTHS, type SynthName, type PlayOptions, type LoopOptions, type Loop } from './game/sound.js';
 export { physics, World, Body, Character, type BodyOptions, type CharacterOptions, type WorldOptions, type Hit as PhysicsHit, type ShapeKind } from './game/physics.js';
 export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, type MaterialRef, type Axis, type SkinSpec } from './model/model.js';
-export { loadGLTF, parseGLTF, fitToGround, type GltfResult } from './loaders/gltf.js';
+export { loadGLTF, parseGLTF, fitToGround, type GltfResult, type GltfOptions } from './loaders/gltf.js';
+export { setDecoders, DRACO_DECODER_PATH, KTX2_TRANSCODER_PATH, type DecoderOptions, type DracoDecoderOptions, type KTX2TranscoderOptions, type DecoderModule } from './loaders/decoders.js';
+export { loadKTX2, type KTX2LoadOptions } from './loaders/ktx2.js';
 export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';
 export { lines, points, type LinesProps, type PointsProps, type DashOptions } from './dsl.js';
