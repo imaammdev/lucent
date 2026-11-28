@@ -10,7 +10,8 @@
     "build": "tsc -p tsconfig.build.json",
     "check": "node bin/lucent.mjs check",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "bench": "node bench/run.mjs"
   },
   "keywords": [
     "webgpu",

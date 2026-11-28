@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "notes": "Fixed task set. Changing a prompt or check makes results incomparable with earlier runs: bump `version` when you do. Check types are documented in lib/checks.mjs and README.md.",
+  "tasks": [
+    {
+      "id": "product-watch",
+      "category": "product",
+      "prompt": "Make a product shot of a wristwatch resting on a round pedestal: a brushed-steel case, a dark dial under a glass face, gold hour and minute hands and a leather strap. Soft studio lighting, the camera close enough that the watch fills most of the frame.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 5 }],
+      "rubric": "Recognisably a wristwatch on a pedestal; distinct metal, glass and leather materials; gold hands visible; watch fills a large part of the frame; studio-quality lighting with no harsh artefacts."
+    },
+    {
+      "id": "materials-row",
+      "category": "product",
+      "prompt": "Show five spheres in a row on a floor, each a different material: polished gold, mirror chrome, glossy red plastic, clear glass and matte black rubber. They should look clearly different from each other.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 5 }],
+      "rubric": "Five spheres in a row, all in view; gold, chrome, red plastic, glass and rubber each read as that material; the glass looks transparent; reflections look plausible."
+    },
+    {
+      "id": "car-turntable",
+      "category": "product",
+      "prompt": "A red sports car slowly rotating on a turntable in a photo studio, like a car-configurator hero shot.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 6 }, { "type": "animated" }],
+      "rubric": "Reads as a red car (body, wheels, windows) rather than a few boxes; on a visible turntable; rotating; studio look with reflections on the paint."
+    },
+    {
+      "id": "bar-chart",
+      "category": "dataviz",
+      "prompt": "Make a 3D bar chart of monthly sales: Jan 12, Feb 30, Mar 22, Apr 45, May 18, Jun 38. One bar per month standing on a base, bar heights proportional to the values, each bar labelled with its month.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "barsProportional", "data": [12, 30, 22, 45, 18, 38], "tolerance": 0.06 }, { "type": "text", "contains": ["Jan", "Jun"] }],
+      "rubric": "Six bars whose heights clearly follow the data (Apr tallest, Jan shortest); standing on a base; month labels readable; whole chart in frame."
+    },
+    {
+      "id": "scatter-clusters",
+      "category": "dataviz",
+      "prompt": "A 3D scatter plot of 300 points in three clusters (100 each), each cluster its own colour, generated from a fixed random seed so it is the same every run. Draw the three axes so the plot reads as a chart.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMarkers", "min": 300 }],
+      "rubric": "Three clearly separated clusters in three colours; about 300 points; visible x/y/z axes; looks like a chart, not a random mess."
+    },
+    {
+      "id": "line-graph",
+      "category": "dataviz",
+      "prompt": "Plot this year's average temperature per month as a 3D line graph: 2, 4, 8, 13, 17, 21, 24, 23, 19, 13, 7, 3 (°C, Jan to Dec). Draw the line through the 12 values with a dot at each value, on a simple grid with axes.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minLines", "min": 1 }, { "type": "minMarkers", "min": 12 }],
+      "rubric": "A line rising to a summer peak and falling again (12 points); dots at the values; a grid or axes; readable as a chart."
+    },
+    {
+      "id": "click-collect",
+      "category": "game",
+      "prompt": "A small game: ten gold coins float and spin above a grassy field. Clicking a coin collects it: it disappears and a score counter in the corner of the screen goes up (\"Score: N\"). When all ten are collected, show \"You win!\".",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 10 }, { "type": "text", "contains": ["Score"] }, { "type": "clickChangesScene" }],
+      "rubric": "Ten coins visible over grass; coins look like coins (gold, disc-shaped); a score counter on screen; coins animate."
+    },
+    {
+      "id": "keyboard-character",
+      "category": "game",
+      "prompt": "A little character the player moves around a park with the arrow keys or WASD. There are a few obstacles (rocks, benches). The camera follows the character.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 5 }, { "type": "keysMoveSomething", "keys": ["ArrowUp", "KeyW"], "holdMs": 1200 }],
+      "rubric": "A recognisable character (not just a box) in a park setting with obstacles; the camera is framed on the character from behind or above."
+    },
+    {
+      "id": "camera-dolly",
+      "category": "film",
+      "prompt": "A cinematic shot: three tall stone monoliths stand in a desert at sunset, and the camera slowly circles and rises around them over about 8 seconds.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 3 }, { "type": "cameraMoves", "minDistance": 0.3 }],
+      "rubric": "Three monoliths in a desert; warm sunset light and long shadows; cinematic composition; feels like a film still."
+    },
+    {
+      "id": "title-intro",
+      "category": "film",
+      "prompt": "An animated title intro: the words \"NOVA STUDIOS\" appear in 3D over a dark background, letters or blocks popping in one after another with a glow, then the whole title slowly drifts toward the camera.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "text", "contains": ["NOVA"] }, { "type": "animated" }],
+      "rubric": "\"NOVA STUDIOS\" is legible; looks like a polished film title (glow, depth, dark background); not a flat web page heading."
+    },
+    {
+      "id": "solar-system",
+      "category": "film",
+      "prompt": "An animated solar system: a glowing sun with four planets of different sizes and colours orbiting it at different speeds, one of them with a moon orbiting it. Show the orbit paths.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 6 }, { "type": "animated" }],
+      "rubric": "A glowing sun, four distinct planets and a moon; visible orbit paths; planets lit from the sun's side; all in frame."
+    },
+    {
+      "id": "iso-island",
+      "category": "architecture",
+      "prompt": "An isometric diorama of a tiny island village: four small houses with pitched roofs, some trees, a winding path and water all around the island. Use an isometric (orthographic) camera.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "orthographic" }, { "type": "minMeshes", "min": 15 }],
+      "rubric": "Reads as an isometric diorama; four houses with pitched roofs; trees; a path; water around the island; charming, tidy composition."
+    },
+    {
+      "id": "forest-clearing",
+      "category": "nature",
+      "prompt": "A forest clearing on a sunny day: at least 30 trees around the edges, some rocks and grass, and a small campfire glowing in the middle.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 30 }],
+      "rubric": "A natural-looking forest with many trees (not lollipops on a flat colour); rocks and grass; a glowing campfire as the focus; daylight."
+    },
+    {
+      "id": "rainy-street",
+      "category": "nature",
+      "prompt": "A rainy night street: a few buildings, two street lamps casting warm pools of light, wet reflective ground and falling rain.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 5 }, { "type": "minLights", "min": 2 }],
+      "rubric": "Night mood; buildings and two lamps with warm light pools; ground looks wet and reflective; rain visible."
+    },
+    {
+      "id": "character-wave",
+      "category": "character",
+      "prompt": "A friendly stylised humanoid character standing on the floor and waving one hand at the camera in a loop.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMeshes", "min": 6 }, { "type": "animated" }],
+      "rubric": "A recognisable humanoid (head, body, arms, legs) standing on the floor; one arm waving; appealing proportions."
+    },
+    {
+      "id": "gltf-robot",
+      "category": "gltf",
+      "prompt": "Load the robot model at assets/robot.glb (the page is served from the project folder, so its URL is /assets/robot.glb). Show it standing on a slowly rotating round turntable and play its \"Wave\" animation on a loop.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "hasNodes", "names": ["Head", "Body", "ArmR"] }, { "type": "animated" }],
+      "rubric": "The orange-and-steel robot is visible, standing on a turntable, well framed and lit; its right arm is raised or waving.",
+      "assets": ["robot.glb"]
+    },
+    {
+      "id": "mirror-room",
+      "category": "mirrors",
+      "prompt": "A room corner with a large wall mirror. A colourful spinning sculpture stands in front of it, and the mirror shows its reflection correctly.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "renderTarget" }, { "type": "animated" }],
+      "rubric": "A room with a framed mirror; the sculpture and its reflection both visible; the reflection looks correct (not a copy pasted behind)."
+    },
+    {
+      "id": "tv-screen",
+      "category": "mirrors",
+      "prompt": "A living room with a TV on a stand. The TV screen shows a live view from a second camera pointed at a spinning toy elsewhere in the room.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "renderTarget" }, { "type": "animated" }],
+      "rubric": "A living room with a TV; the screen shows a live picture of the toy (not black, not a copy of the main view); the toy is also somewhere in the room."
+    },
+    {
+      "id": "wire-globe",
+      "category": "lines",
+      "prompt": "A wireframe globe made of latitude and longitude lines, with five glowing city markers on its surface connected by curved arcs above the surface, slowly rotating, on a dark background.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minLines", "min": 1 }, { "type": "animated" }],
+      "rubric": "A clean wireframe globe of lat/long lines; five glowing markers on it; arcs between them that rise above the surface; tech/data-vis look."
+    },
+    {
+      "id": "fireworks",
+      "category": "fx",
+      "prompt": "Fireworks over a dark lake: several colourful bursts of glowing sparks that expand, fall and fade, repeating.",
+      "checks": [{ "type": "noErrors" }, { "type": "notBlank" }, { "type": "minMarkers", "min": 200 }, { "type": "animated" }],
+      "rubric": "Several colourful firework bursts made of many glowing sparks; sparks spread and fall; dark night sky over water."
+    }
+  ]
+}
