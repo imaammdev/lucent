@@ -27,7 +27,8 @@ export interface NodeProps<T extends Node> {
   ref?: (node: T) => void;
 }
 
-function applyNodeProps<T extends Node>(n: T, p: NodeProps<T>): T {
+/** @internal Apply position, rotation, scale, visible, children, onFrame and ref props to a node. */
+export function applyNodeProps<T extends Node>(n: T, p: NodeProps<T>): T {
   if (p.name) n.name = p.name;
   n.own(p.position !== undefined ? bind(p.position, (v) => (n.position = [...v] as Vec3)) : undefined);
   n.own(p.rotation !== undefined ? bind(p.rotation, (v) => (n.rotation = [...v] as Vec3)) : undefined);

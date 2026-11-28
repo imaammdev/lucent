@@ -13,6 +13,8 @@ import type { FrameInfo, Node } from './scene/node.js';
 import { DirectionalLight, PerspectiveCamera, kelvin, type Mesh } from './scene/objects.js';
 import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
 import { Scene, type FogOptions, type GroundOptions, type CloudOptions } from './scene/scene.js';
+import { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
+import { Mirror, type MirrorOptions } from './scene/mirror.js';
 
 export interface SunOptions {
   intensity?: number;
@@ -201,6 +203,23 @@ export class App {
   onFrame(fn: FrameHandler): () => void {
     this.handlers.add(fn);
     return () => this.handlers.delete(fn);
+  }
+
+  /**
+   * Render a camera view into a texture each frame (before the main view), to show on any material:
+   * `unlit({ map: tv.texture })`. A mesh showing the texture is left out of its own view. `tv.dispose()` stops it.
+   */
+  renderTarget(options: RenderTargetOptions = {}): RenderTarget {
+    const t = new RenderTarget({ ...options, scene: options.scene ?? this.scene });
+    this.renderer.addRenderTarget(t);
+    return t;
+  }
+
+  /** A planar mirror (upright, facing +z) reflecting the scene as the camera sees it. Add it: `app.add(app.mirror({ size: [1, 1.6] }))`. */
+  mirror(options: MirrorOptions = {}): Mirror {
+    const m = new Mirror({ ...options, camera: options.camera ?? this.camera, scene: options.scene ?? this.scene });
+    this.renderer.addRenderTarget(m.target);
+    return m;
   }
 
   /** The nearest mesh under a point in client (CSS) pixels. */

@@ -16,8 +16,9 @@ ${STRUCTS}
 @group(0) @binding(3) var<storage, read_write> indices: array<u32>;
 
 fn viewPoint(ndc: vec2f, z: f32) -> vec3f {
-  // Point on the view ray through ndc at view depth z (positive).
-  return vec3f(ndc.x / frame.proj[0][0], ndc.y / frame.proj[1][1], -1.0) * z;
+  // Point on the view ray through ndc at view depth z (positive). proj[2].xy is the off-centre shift of
+  // asymmetric frustums (mirrors); zero for ordinary cameras.
+  return vec3f((ndc.x + frame.proj[2][0]) / frame.proj[0][0], (ndc.y + frame.proj[2][1]) / frame.proj[1][1], -1.0) * z;
 }
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {

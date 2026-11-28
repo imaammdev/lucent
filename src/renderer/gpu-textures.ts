@@ -1,4 +1,4 @@
-import type { Texture } from '../material/texture.js';
+import { RenderTexture, type Texture } from '../material/texture.js';
 import { FULLSCREEN } from './wgsl.js';
 
 const MIP_SHADER = /* wgsl */ `
@@ -55,6 +55,8 @@ export class TextureCache {
   get(t: Texture | null, fallback: GPUTexture): GPUTexture {
     if (!t) return fallback;
     if (t.gpu && t.gpu.version === t.version && t.gpu.device === this.device) return t.gpu.texture;
+    // Render targets are drawn by the renderer, never uploaded; black until (or after) they exist.
+    if (t instanceof RenderTexture) return t.gpu?.device === this.device ? t.gpu.texture : this.black;
     t.gpu?.texture.destroy();
     const format: GPUTextureFormat = t.options.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
     const w = t.width, h = t.height;
@@ -74,7 +76,8 @@ export class TextureCache {
     return texture;
   }
 
-  private generateMips(texture: GPUTexture, format: GPUTextureFormat, levels: number) {
+  /** @internal Rebuild mip levels 1..n from level 0 (also used for render targets each time they're drawn). */
+  generateMips(texture: GPUTexture, format: GPUTextureFormat, levels: number) {
     let pipeline = this.mipPipelines.get(format);
     if (!pipeline) {
       pipeline = this.device.createRenderPipeline({

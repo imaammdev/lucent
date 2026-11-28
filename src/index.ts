@@ -42,3 +42,6 @@ export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';
 
 export const VERSION = '0.2.0';
+export { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
+export { RenderTexture } from './material/texture.js';
+export { Mirror, MirrorCamera, type MirrorOptions } from './scene/mirror.js';
