@@ -8,6 +8,7 @@ import { Color, type ColorInput } from '../math/color.js';
 import { rng, type Rng } from '../math/random.js';
 import type { Vec3 } from '../math/vec3.js';
 import { Group } from '../scene/node.js';
+import { setPosition, type Placement } from '../scene/layout.js';
 
 export type TreeKind = 'broadleaf' | 'tall' | 'pine' | 'birch';
 export type PlantKind = 'fern' | 'grass' | 'bush';
@@ -25,7 +26,8 @@ export interface TreeOptions {
   density?: number;
   /** Different seeds give different trees of the same kind. */
   seed?: number;
-  position?: Vec3;
+  /** Where it stands: [x, y, z], or a placement such as `onGround([x, z])`, `nextTo(house, "left")`. */
+  position?: Vec3 | Placement;
   /** Turn about the vertical, radians. */
   rotation?: number;
 }
@@ -73,7 +75,8 @@ export interface PlantOptions {
   size?: number;
   color?: ColorInput;
   seed?: number;
-  position?: Vec3;
+  /** Where it stands: [x, y, z], or a placement such as `onGround([x, z])`, `nextTo(house, "left")`. */
+  position?: Vec3 | Placement;
   rotation?: number;
 }
 
@@ -337,7 +340,7 @@ export function tree(o: TreeOptions = {}): Group {
   const g = treeGeometry(o), grp = new Group();
   grp.add(instanced({ geometry: g.wood, material: barkMaterial(g.birch), count: 1, each: () => ({}) }));
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
-  if (o.position) grp.position = o.position;
+  if (o.position) setPosition(grp, o.position);
   if (o.rotation) grp.rotation = [0, o.rotation, 0];
   return grp;
 }
@@ -400,7 +403,7 @@ export function plant(o: PlantOptions = {}): Group {
   checkTurn('plant()', o.rotation);
   const g = plantGeometry(o), grp = new Group();
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
-  if (o.position) grp.position = o.position;
+  if (o.position) setPosition(grp, o.position);
   if (o.rotation) grp.rotation = [0, o.rotation, 0];
   return grp;
 }

@@ -50,7 +50,10 @@ function skinInto(
     if (pz < z0) z0 = pz; if (pz > z1) z1 = pz;
   }
   // Bounds from the box measured in the loop (no second pass).
-  if (n) geo.boundingSphere = { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
+  if (n) {
+    geo.boundingSphere = { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
+    geo.boundingBox = { min: [x0, y0, z0], max: [x1, y1, z1] };
+  }
 }
 
 /** One morph target: per-vertex position and normal offsets (3 floats each), either may be missing. */
@@ -207,7 +210,9 @@ export class Skin {
     else {
       geo.positions.set(P);
       geo.normals.set(N);
-      geo.boundingSphere = sphereOf(P);
+      const sp = sphereOf(P);
+      geo.boundingSphere = sp;
+      if (sp.radius > 0 || P.length) geo.boundingBox = boxOfSphere(P);
     }
   }
 
@@ -249,6 +254,7 @@ export class Skin {
     }
     if (x0 > x1) return;
     this.geometry.boundingSphere = { center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
+    this.geometry.boundingBox = { min: [x0, y0, z0], max: [x1, y1, z1] };
   }
 
   /** Per bone: the box (centre, half extents) around the rest vertices it moves. Per target: the longest offset. */
@@ -292,6 +298,16 @@ export class Skin {
     this.gpuState?.destroy();
     this.gpuState = null;
   }
+}
+
+function boxOfSphere(P: Float32Array): { min: [number, number, number]; max: [number, number, number] } {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) {
+    const v = P[i + k];
+    if (v < min[k]) min[k] = v;
+    if (v > max[k]) max[k] = v;
+  }
+  return min[0] > max[0] ? { min: [0, 0, 0], max: [0, 0, 0] } : { min, max };
 }
 
 function sphereOf(P: Float32Array) {

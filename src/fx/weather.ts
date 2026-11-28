@@ -8,6 +8,7 @@ import { quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 import { read, type MaybeReactive } from '../reactive.js';
 import { InstancedMesh } from '../scene/objects.js';
+import { ignoreBounds } from '../scene/layout.js';
 import type { Sound } from '../game/sound.js';
 
 export interface WeatherOptions {
@@ -102,6 +103,8 @@ export function weather(app: App, options: WeatherOptions = {}): Weather {
     }
   };
   update(read(app.time));
+  ignoreBounds(drops);
+  if (splash) ignoreBounds(splash);
   app.add(drops);
   if (splash) app.add(splash);
   const off = app.onFrame(({ time }) => update(time));

@@ -1,4 +1,6 @@
 import { Node } from './node.js';
+import type { Mat4 } from '../math/mat4.js';
+import { resolveLayout } from './layout.js';
 import { Environment, type EnvironmentOptions, type EnvironmentPreset } from './environment.js';
 import { Color, type ColorInput } from '../math/color.js';
 
@@ -58,6 +60,12 @@ export class Scene extends Node {
   fog: { color: Color | null; density: number; height: number } = { color: null, density: 0, height: 0 };
   /** Clouds: null = the environment's own; false = none; or your own cover (0..1), colour, drift speed (m/s) and direction (degrees). */
   clouds: CloudOptions | false | null = null;
+
+  /** Apply placements and arrangements (`onTopOf`, `row`, …), then update every world matrix. Called before each frame. */
+  override updateWorld(parentMatrix?: Mat4) {
+    resolveLayout(this);
+    super.updateWorld(parentMatrix);
+  }
 
   constructor(env: EnvironmentPreset | Partial<EnvironmentOptions> = 'studio') {
     super();

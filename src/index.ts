@@ -59,3 +59,9 @@ export { RenderTarget, type RenderTargetOptions } from './renderer/render-target
 export { RenderTexture } from './material/texture.js';
 export { Mirror, MirrorCamera, type MirrorOptions } from './scene/mirror.js';
 export { pickPrimitives, type PrimitiveHit, type PickPrimitivesOptions } from './scene/pick-primitives.js';
+export {
+  bounds, onTopOf, nextTo, onGround, place, row, grid, ring, stack, isPlacement, Arrangement,
+  type Bounds, type Placement, type OnTopOfOptions, type NextToOptions, type OnGroundOptions, type RowOptions, type GridOptions, type RingOptions, type StackOptions,
+} from './scene/layout.js';
+export { fitCamera, viewDirection, type View, type FitResult } from './scene/fit.js';
+export type { CameraOptions, FitOptions, FitTarget } from './app.js';

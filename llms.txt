@@ -16,6 +16,7 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 - `kit.md`: `car()`, trees, forests, plants. `weather.md`: rain, snow.
 - `games.md`: keyboard/gamepad input, physics, sound. `video.md`: render to MP4.
 - `screens.md`: `app.renderTarget` (TV screens, cameras) and `app.mirror`. `highlight.md`: selection/hover outlines.
+- `layout.md`: `onGround`, `onTopOf`, `nextTo`, `row`/`grid`/`ring`/`stack`, `bounds`, camera `'auto'`/`fit`.
 - `recipes.md`: particles, car + chase camera, turntable, click-to-collect, pop-in titles.
 - `check.md`: all `lucent check` options (`--play`, `--keys`, `--model`).
 
@@ -23,7 +24,8 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 
 - Units: metres and seconds. Rotations in radians; light cone `angle`, sun `angle` and `fov` in degrees.
 - +y is up; the floor is at y = 0. Models face +z. Facing +z, the right-hand side is -x.
-- Put objects ON the floor: a box of height h sits at `position: [x, h / 2, z]`. Every shape is centred on its origin.
+- Don't compute heights, spacing or camera distances: place with helpers (they measure real bounds, follow moving things, work on meshes, groups, models, glTF and kit). `position: onGround([x, z])` stands anything on the floor; `onTopOf(desk, { at: 'back-left' })`, `nextTo(desk, 'front', { gap: 0.2 })`; `row`/`grid`/`ring`/`stack` lay out by size. A plain `[x, y, z]` puts the object's centre there (shapes are centred on their origin).
+- Let the camera frame the scene: `createApp(el, { camera: 'auto' })`, not a guessed position.
 - Animate from time, not by adding up `dt`: `rotation: () => [0, app.time.value * 0.5, 0]`, or `tween`/`keyframes`. That makes `seek(t)` and video exact.
 - Use `rng(seed)` (`r()`, `r.range(a, b)`), never `Math.random`, so the scene is the same every run.
 - Unknown option names throw with the fix (`mesh() has no option "postion". Did you mean "position"?`; material options passed to `mesh` say to put them in the material). Apply it; don't guess again.
@@ -35,17 +37,17 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 ## Minimal scene
 
 ```ts
-import { createApp, mesh, roundedBox, sphere, standard, looks } from 'lucent3d'
+import { createApp, mesh, roundedBox, sphere, standard, looks, onGround } from 'lucent3d'
 
-const app = await createApp('#app', { camera: { position: [3.2, 2.2, 4.4], target: [0, 0.5, 0] } })
+const app = await createApp('#app', { camera: 'auto' })
 app.add(
   mesh({
     geometry: roundedBox(1, 1, 1, 0.12),
     material: standard({ color: '#ff2e88', roughness: 0.32, clearcoat: 0.6 }),
-    position: [0, 0.5, 0],
+    position: onGround([0, 0]),
     rotation: () => [0, app.time.value * 0.4, 0],
   }),
-  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: [-1.15, 0.38, 0.5] }),
+  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: onGround([-1.15, 0.5]) }),
 )
 ```
 
@@ -54,7 +56,7 @@ app.add(
 ## createApp(target, options) essentials (all in `app.md`)
 
 - `environment`: `'studio'` (default, products), `'daylight'` (bright outdoor), `'sunset'` (warm, moody), `'overcast'`, `'rainy'`, `'snowy'`, `'neon'` (dark violet; add glow and lights), `'midnight'` (near black).
-- `camera`: `{ position, target, fov }` (default [3, 2.2, 4.5], fov 40). Isometric: `{ isometric: true, height: 12, target }` (`height` = metres visible top to bottom).
+- `camera`: `'auto'` (frames everything, also things loaded later; stops once anything else moves the camera), `{ fit: node | 'all', view: 'front' | 'three-quarter' | 'side' | 'top' | 'isometric', margin: 0.1 }`, or `{ position, target, fov }` (default [3, 2.2, 4.5], fov 40). Isometric: `{ isometric: true, fit: 'all' }` or `{ isometric: true, height: 12, target }` (`height` = metres visible top to bottom). Reframe later: `app.fit(node, { view })`.
 - `controls`: mouse orbit, default true; `{ autoRotate: 12 }`. `ground`: true | false | colour | `{ color, pattern: 'grass' | 'forest' | 'dirt' | 'sand', wet }`. `fog`: `{ density, color, height }`.
 - `bloom: { strength }` (0.2–0.5), `background: 'transparent' | colour`, `autoplay`.
 - App: `app.add(...nodes)` (returns the first), `app.remove`, `app.time` (signal, seconds), `app.onFrame(({ time, dt }) => …)` (returns unsubscribe), `app.camera`, `app.scene`, `app.seek(t)`, `app.pickAt(x, y)`.
@@ -72,6 +74,18 @@ app.add(
 - Textures: `await loadTexture(url)`, `canvasTexture(w, h, (ctx) => …)`, `checkerTexture(a, b, cells)`.
 - Models: `const m = await loadGLTF('/robot.glb'); fitToGround(m.scene, 2); app.add(m.scene); m.play('Walk')`.
 - HTML overlays (scores, titles): append fixed-position elements to `document.body`.
+
+## Placing essentials (all in `layout.md`)
+
+```ts
+const desk = app.add(place(model({ … }), onGround([0, 0])))     // place(node, p) for models, glTF scenes, any node
+app.add(mesh({ geometry: lamp, position: onTopOf(desk, { at: 'back-left' }) }))   // at: 'center' | edge | corner | [x, z]
+app.add(place(chair, nextTo(desk, 'front', { gap: 0.1 })))      // 'left' -x, 'right' +x, 'front' +z, 'back' -z, 'above', 'below'
+app.add(stack({ position: onTopOf(desk, { at: 'right' }) }, book1, book2))   // a pile
+app.add(row({ gap: 0.4 }, ...bars))   // grid({ columns: 3 }, …), ring({ around: table, face: 'in' }, …chairs); they stand on y = 0
+text('Jan', { position: onTopOf(bar, { gap: 0.1 }) })   // a label just above, at any bar height
+bounds(node)                          // { min, max, size, center } in world metres
+```
 
 ## Animation essentials (all in `animation.md`)
 

@@ -7,6 +7,7 @@ import { StandardMaterial, standard } from '../material/material.js';
 import type { ColorInput } from '../math/color.js';
 import type { Vec3 } from '../math/vec3.js';
 import { Group } from '../scene/node.js';
+import { setPosition, type Placement } from '../scene/layout.js';
 import { follow, type FollowOptions, type FollowState } from '../anim/follow.js';
 import type { Path } from '../anim/path.js';
 
@@ -176,7 +177,8 @@ export interface CarOptions {
   paint?: ColorInput;
   /** Headlights and tail lights on (they glow; add your own spot lights for beams). Default false. */
   headlights?: boolean;
-  position?: Vec3;
+  /** Where it stands: [x, y, z], or a placement such as `onGround([x, z])`, `nextTo(house, "left")`. */
+  position?: Vec3 | Placement;
   /** Euler angles in radians; [0, a, 0] turns it to face another way. */
   rotation?: Vec3;
 }
@@ -278,7 +280,7 @@ export class Car extends Group {
         this.wheels.push({ pivot, spin, front: a > 0 });
       }
     }
-    if (options.position) this.position = [...options.position];
+    if (options.position) setPosition(this, options.position);
     if (options.rotation) this.rotation = [...options.rotation];
     this.headlights = options.headlights ?? false;
   }

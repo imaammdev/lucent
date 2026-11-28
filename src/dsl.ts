@@ -16,12 +16,14 @@ import { GLYPH_PX, GLYPH_SPREAD } from './text/atlas.js';
 import type { Texture } from './material/texture.js';
 import { checkOptions } from './options.js';
 import { KEYS } from './option-keys.js';
+import { isPlacement, place, type Placement } from './scene/layout.js';
 
 type R<T> = MaybeReactive<T>;
 
 export interface NodeProps<T extends Node> {
   name?: string;
-  position?: R<Vec3>;
+  /** Position in the parent's frame, or a placement worked out from other objects: `onTopOf(table)`, `nextTo(desk, 'left')`, `onGround([x, z])`. */
+  position?: R<Vec3> | Placement;
   /** Euler angles in radians. */
   rotation?: R<Vec3>;
   quaternion?: R<Quat>;
@@ -37,7 +39,8 @@ export interface NodeProps<T extends Node> {
 /** @internal Apply position, rotation, scale, visible, children, onFrame and ref props to a node. */
 export function applyNodeProps<T extends Node>(n: T, p: NodeProps<T>): T {
   if (p.name) n.name = p.name;
-  n.own(p.position !== undefined ? bind(p.position, (v) => (n.position = [...v] as Vec3)) : undefined);
+  if (isPlacement(p.position)) place(n, p.position);
+  else n.own(p.position !== undefined ? bind(p.position, (v) => (n.position = [...v] as Vec3)) : undefined);
   n.own(p.rotation !== undefined ? bind(p.rotation, (v) => (n.rotation = [...v] as Vec3)) : undefined);
   n.own(p.quaternion !== undefined ? bind(p.quaternion, (v) => (n.quaternion = [...v] as Quat)) : undefined);
   n.own(p.scale !== undefined ? bind(p.scale, (v) => (n.scale = typeof v === 'number' ? [v, v, v] : ([...v] as Vec3))) : undefined);

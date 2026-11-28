@@ -20,6 +20,40 @@ import { Mirror, type MirrorOptions } from './scene/mirror.js';
 import { checkOptions } from './options.js';
 import { KEYS } from './option-keys.js';
 import { Highlight, type HighlightOptions } from './scene/highlight.js';
+import { Node as SceneNode, structureVersion } from './scene/node.js';
+import { measureWorld } from './scene/layout.js';
+import { fitCamera, viewDirection, type View } from './scene/fit.js';
+
+/** What to frame: 'all' (everything in the scene except flat floor planes), a node, or several. */
+export type FitTarget = 'all' | Node | readonly Node[];
+
+export interface FitOptions {
+  /** The angle to look from: 'front', 'three-quarter', 'side', 'back', 'top', 'isometric' (switches to orthographic), or a direction [x, y, z] from the subject toward the camera. Default: keep the camera's current angle. */
+  view?: View;
+  /** Fraction of the picture kept clear on each side, 0..0.45. Default 0.1. */
+  margin?: number;
+}
+
+export interface CameraOptions {
+  position?: Vec3;
+  target?: Vec3;
+  /** Vertical field of view in degrees. Default 40. */
+  fov?: number;
+  orthographic?: boolean;
+  /** Orthographic: world units visible top to bottom. Default 10. */
+  height?: number;
+  isometric?: boolean;
+  /**
+   * Frame this automatically: 'all', a node or nodes. It frames on the first frame with something to show, and
+   * again whenever something added later (an awaited glTF) sticks out of the picture, until the camera is moved by
+   * anything else (orbit controls, your code, `animate(app.camera, …)`, a rig) or `app.fit()` is called.
+   */
+  fit?: FitTarget;
+  /** With `fit`: the angle of the first framing (see FitOptions.view). Default 'three-quarter' ('isometric' with `isometric: true`, or from `position` if given). */
+  view?: View;
+  /** With `fit`: fraction of the picture kept clear on each side. Default 0.1. */
+  margin?: number;
+}
 
 export interface SunOptions {
   intensity?: number;
@@ -57,8 +91,9 @@ export interface AppOptions extends PostOptions {
   /**
    * Where the camera starts. `orthographic: true` drops perspective (sized by `height`, world units top to
    * bottom, default 10); `isometric: true` is orthographic from the classic 45 degree corner view of `target`.
+   * `'auto'` (= `{ fit: 'all' }`) frames whatever is in the scene; see `CameraOptions.fit`.
    */
-  camera?: { position?: Vec3; target?: Vec3; fov?: number; orthographic?: boolean; height?: number; isometric?: boolean };
+  camera?: 'auto' | CameraOptions;
   /** Orbit controls. Default true. */
   controls?: boolean | OrbitOptions;
   pixelRatio?: number;
@@ -109,6 +144,10 @@ export class App {
   private downAt: { x: number; y: number } | null = null;
   private cleanups: (() => void)[] = [];
   private sunAuto: boolean;
+  /** Automatic framing (`camera: 'auto'` / `fit`) while it's still in charge of the camera. */
+  private autoFit: { target: FitTarget; view: View; margin: number; version: number; framed: { min: Vec3; max: Vec3 } | null } | null = null;
+  /** The camera as framing / controls left it at the end of the last frame, to notice anyone else moving it. */
+  private cameraPose = '';
 
   constructor(readonly renderer: Renderer, options: AppOptions = {}, env?: EnvironmentPreset | Partial<EnvironmentOptions>) {
     const canvas = renderer.canvas;
@@ -119,7 +158,8 @@ export class App {
     if (options.fog) this.scene.setFog(options.fog);
     if (options.clouds !== undefined) this.scene.clouds = options.clouds;
 
-    const co = options.camera ?? {};
+    if (typeof options.camera === 'string' && options.camera !== 'auto') throw new Error(`[lucent] createApp() camera must be 'auto' or { position, target, fov, fit, view, … }, got "${options.camera}".`);
+    const co: CameraOptions = options.camera === 'auto' ? { fit: 'all' } : (options.camera ?? {});
     this.camera = new Camera();
     if (co.fov !== undefined) this.camera.fov = co.fov;
     if (co.height !== undefined) {
@@ -147,6 +187,17 @@ export class App {
 
     const ctl = options.controls ?? true;
     this.controls = ctl ? new OrbitControls(this.camera, canvas, typeof ctl === 'object' ? ctl : {}) : null;
+
+    if (co.fit !== undefined) {
+      checkFitTarget('createApp() camera.fit', co.fit);
+      if (co.margin !== undefined) checkMargin('createApp() camera.margin', co.margin);
+      const view: View = co.view ?? (co.isometric ? 'isometric' : co.position ? v3.sub(co.position, co.target ?? [0, 0, 0]) : 'three-quarter');
+      viewDirection(view); // throws on a bad view now, not on the first frame
+      this.autoFit = { target: co.fit, view, margin: co.margin ?? 0.1, version: -1, framed: null };
+    } else if (co.view !== undefined || co.margin !== undefined) {
+      throw new Error("[lucent] createApp() camera.view and camera.margin go with camera.fit: { fit: 'all', view: 'front' } (or camera: 'auto').");
+    }
+    this.cameraPose = this.poseKey();
 
     // Pointer events
     const onMove = (e: PointerEvent) => {
@@ -193,6 +244,95 @@ export class App {
 
   get canvas() {
     return this.renderer.canvas;
+  }
+
+  /**
+   * Point the camera so `target` ('all' by default, a node or nodes) fills the picture with a margin, from
+   * `view` (default: the current angle). Works with perspective and orthographic cameras and moves the orbit
+   * controls' centre too. Takes over from `camera: 'auto'` (later additions are no longer framed).
+   */
+  fit(target: FitTarget = 'all', options: FitOptions = {}): void {
+    checkOptions('app.fit()', options, KEYS.fit);
+    checkFitTarget('app.fit()', target);
+    if (options.margin !== undefined) checkMargin('app.fit() margin', options.margin);
+    this.autoFit = null;
+    const box = this.measureFit(target);
+    if (!box) return;
+    const dir = options.view !== undefined ? viewDirection(options.view) : this.viewDir();
+    this.applyFit(box, dir, options.margin ?? 0.1, options.view === 'isometric');
+  }
+
+  private measureFit(target: FitTarget): { min: Vec3; max: Vec3; points: Vec3[] } | null {
+    const nodes = target === 'all' ? [this.scene] : target instanceof SceneNode ? [target] : [...target];
+    const points: Vec3[] = [];
+    const b = measureWorld(nodes, { restScale: true, skipFloors: target === 'all', points });
+    if (!(b.min[0] <= b.max[0])) return null;
+    return { min: b.min, max: b.max, points: points.length <= 200000 ? points : [] };
+  }
+
+  private viewDir(): Vec3 {
+    const d = v3.sub(this.camera.position, this.camera.target);
+    return v3.length(d) > 1e-6 ? v3.normalize(d) : viewDirection('three-quarter');
+  }
+
+  private aspect(): number {
+    const r = this.renderer, c = this.canvas;
+    if (r.width > 0 && r.height > 0) return r.width / r.height;
+    if (c.clientWidth > 0 && c.clientHeight > 0) return c.clientWidth / c.clientHeight;
+    return 16 / 9;
+  }
+
+  private applyFit(box: { min: Vec3; max: Vec3; points?: Vec3[] }, dir: Vec3, margin: number, isometric: boolean) {
+    const cam = this.camera;
+    if (isometric) cam.orthographic = true;
+    const f = fitCamera(box.min, box.max, { dir, aspect: this.aspect(), fov: cam.fov, orthographic: cam.orthographic, margin, points: box.points });
+    cam.position = f.position;
+    cam.target = f.target;
+    if (f.height !== undefined) cam.height = f.height;
+    const radius = Math.hypot(box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]) / 2;
+    cam.far = Math.max(cam.far, f.distance + radius * 4);
+    const c = this.controls;
+    if (c) {
+      // Don't let the orbit limits undo the framing.
+      c.maxDistance = Math.max(c.maxDistance, f.distance * 3);
+      c.minDistance = Math.min(c.minDistance, f.distance * 0.05);
+      if (f.height !== undefined) {
+        c.maxHeight = Math.max(c.maxHeight, f.height * 4);
+        c.minHeight = Math.min(c.minHeight, f.height * 0.05);
+      }
+      const polar = (Math.acos(Math.max(-1, Math.min(1, dir[1] / (v3.length(dir) || 1)))) * 180) / Math.PI;
+      c.minPolar = Math.min(c.minPolar, Math.max(0.5, polar - 1));
+      c.maxPolar = Math.max(c.maxPolar, Math.min(179, polar + 1));
+      c.sync();
+    }
+    this.cameraPose = this.poseKey();
+  }
+
+  private poseKey(): string {
+    const c = this.camera;
+    return [...c.position, ...c.target, c.fov, c.height].map((v) => v.toFixed(4)).join(',') + (c.orthographic ? 'o' : 'p');
+  }
+
+  /** `camera: 'auto'`: frame on the first frame with content, and again when added things stick out of the picture. */
+  private autoFrame() {
+    const a = this.autoFit;
+    if (!a) return;
+    if (this.poseKey() !== this.cameraPose || this.controls?.interacted) {
+      this.autoFit = null; // someone else is driving the camera now
+      return;
+    }
+    const v = structureVersion();
+    if (v === a.version) return;
+    a.version = v;
+    const box = this.measureFit(a.target);
+    if (!box) return;
+    if (a.framed) {
+      const f = a.framed, tol = 0.01 * Math.max(f.max[0] - f.min[0], f.max[1] - f.min[1], f.max[2] - f.min[2]) + 1e-3;
+      if ([0, 1, 2].every((k) => box.min[k] >= f.min[k] - tol && box.max[k] <= f.max[k] + tol)) return;
+    }
+    const first = !a.framed;
+    a.framed = { min: box.min, max: box.max };
+    this.applyFit(box, first ? viewDirection(a.view) : this.viewDir(), a.margin, first && a.view === 'isometric');
   }
 
   /** Add nodes to the scene. Returns the first one, for convenience. */
@@ -329,7 +469,9 @@ export class App {
     this.scene.traverse((n) => {
       n.onFrame?.(n, info);
     });
+    if (this.autoFit) this.autoFrame();
     if (this.controls?.enabled) this.controls.update(dt);
+    if (this.autoFit) this.cameraPose = this.poseKey();
     if (this.pointer || this.hovered) this.updateHover();
     this.renderer.render(this.scene, this.camera, info.time);
   }
@@ -448,3 +590,12 @@ export async function createApp(target: string | HTMLElement, options: AppOption
 }
 
 type PointerTarget = Omit<PointerHit<Mesh | Primitive>, 'event'>;
+
+function checkFitTarget(what: string, t: unknown) {
+  const ok = t === 'all' || t instanceof SceneNode || (Array.isArray(t) && t.length > 0 && t.every((n) => n instanceof SceneNode));
+  if (!ok) throw new Error(`[lucent] ${what} must be 'all', a node (mesh, group, model, glTF scene) or an array of nodes; got ${typeof t === 'string' ? `"${t}"` : Array.isArray(t) ? 'an array with something that is not a node' : typeof t}.`);
+}
+
+function checkMargin(what: string, m: unknown) {
+  if (typeof m !== 'number' || !(m >= 0 && m <= 0.45)) throw new Error(`[lucent] ${what} is the fraction of the picture kept clear on each side: a number from 0 to 0.45 (0.1 = 10%), got ${String(m)}.`);
+}

@@ -10,6 +10,15 @@ export interface FrameInfo {
   frame: number;
 }
 
+let structure = 0;
+/** @internal Bumped whenever any node gains or loses a child (auto camera framing watches it). */
+export const structureVersion = () => structure;
+
+/** @internal A position worked out from other nodes each frame (`onTopOf`, `nextTo`, `onGround`). */
+export interface NodePlacement {
+  (): Vec3;
+}
+
 // Method syntax makes the parameter bivariant, so a Mesh callback fits a Node slot.
 export type FrameCallback<T> = { cb(self: T, info: FrameInfo): void }['cb'];
 
@@ -34,6 +43,11 @@ export class Node {
   onFrame: FrameCallback<this> | null = null;
   /** Free-form data. */
   userData: Record<string, unknown> = {};
+  /**
+   * A placement (`onTopOf(table)`, `nextTo(desk, 'left')`, `onGround([x, z])`) that sets `position` every frame from
+   * the current bounds of this node and the ones it refers to. Set it with `place(node, …)` or `position: onTopOf(…)`.
+   */
+  placement: NodePlacement | null = null;
 
   private disposers: (() => void)[] = [];
 
@@ -43,6 +57,7 @@ export class Node {
       n.parent?.remove(n);
       n.parent = this;
       this.children.push(n);
+      structure++;
     }
     return this;
   }
@@ -53,6 +68,7 @@ export class Node {
       if (i >= 0) {
         this.children.splice(i, 1);
         n.parent = null;
+        structure++;
       }
     }
     return this;

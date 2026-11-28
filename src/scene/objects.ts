@@ -66,6 +66,7 @@ export class InstancedMesh extends Mesh {
   readonly data: Float32Array;
   dirty = true;
   private sphereCache: { center: Vec3; radius: number } | null = null;
+  private boxCache: { min: Vec3; max: Vec3 } | null = null;
 
   constructor(geometry: Geometry, material: Material, readonly count: number) {
     super(geometry, material);
@@ -81,6 +82,7 @@ export class InstancedMesh extends Mesh {
     for (let k = 0; k < 16; k++) this.data[i * 20 + k] = matrix[k];
     this.dirty = true;
     this.sphereCache = null;
+    this.boxCache = null;
   }
 
   /** Set an instance transform from position / rotation (euler or quaternion) / scale. */
@@ -102,6 +104,27 @@ export class InstancedMesh extends Mesh {
 
   getMatrixAt(i: number): Float32Array {
     return this.data.subarray(i * 20, i * 20 + 16);
+  }
+
+  /** Local-space axis-aligned box around all instances (each instance's shape box, turned and scaled by its matrix). */
+  get boundingBox(): { min: Vec3; max: Vec3 } {
+    if (this.boxCache) return this.boxCache;
+    const g = this.geometry.boundingBox;
+    const c = [(g.min[0] + g.max[0]) / 2, (g.min[1] + g.max[1]) / 2, (g.min[2] + g.max[2]) / 2];
+    const e = [(g.max[0] - g.min[0]) / 2, (g.max[1] - g.min[1]) / 2, (g.max[2] - g.min[2]) / 2];
+    const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
+    const d = this.data;
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 20;
+      for (let k = 0; k < 3; k++) {
+        const m = d[o + k] * c[0] + d[o + 4 + k] * c[1] + d[o + 8 + k] * c[2] + d[o + 12 + k];
+        const r = Math.abs(d[o + k]) * e[0] + Math.abs(d[o + 4 + k]) * e[1] + Math.abs(d[o + 8 + k]) * e[2];
+        if (m - r < min[k]) min[k] = m - r;
+        if (m + r > max[k]) max[k] = m + r;
+      }
+    }
+    this.boxCache = this.count ? { min, max } : { min: [0, 0, 0], max: [0, 0, 0] };
+    return this.boxCache;
   }
 
   /** Local-space bounds of all instances. */

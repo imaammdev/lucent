@@ -38,6 +38,8 @@ export class OrbitControls {
   enablePan = true;
   enabled = true;
   wheel = true;
+  /** True once the user has dragged, panned or zoomed (automatic camera framing stops then). */
+  interacted = false;
 
   private theta = 0;
   private phi = 0;
@@ -67,6 +69,7 @@ export class OrbitControls {
       this.mode = e.button === 2 || e.shiftKey || this.pointers.size === 2 ? 'pan' : 'rotate';
       this.lastPinch = this.pinchDistance();
       this.idleTime = 0;
+      this.interacted = true;
     });
     on('pointermove', (e) => {
       const p = this.pointers.get(e.pointerId);
@@ -99,6 +102,7 @@ export class OrbitControls {
       e.preventDefault();
       this.vZoom += Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100) * 0.0012;
       this.idleTime = 0;
+      this.interacted = true;
     }, { passive: false });
   }
 

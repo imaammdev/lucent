@@ -9,12 +9,15 @@ import type { AOOptions } from './renderer/ao.js';
 import type { CloudOptions, FogOptions, GroundOptions } from './scene/scene.js';
 import type { OrbitOptions } from './controls/orbit.js';
 import type { Group } from './scene/node.js';
+import type { GridOptions, NextToOptions, OnGroundOptions, OnTopOfOptions, RingOptions, RowOptions, StackOptions } from './scene/layout.js';
+import type { CameraOptions, FitOptions } from './app.js';
 import { keysOf, optionSet } from './options.js';
 
 const NODE = ['name', 'position', 'rotation', 'quaternion', 'scale', 'visible', 'children', 'onFrame', 'ref'] as const;
 const POINTER = ['onClick', 'onPointerEnter', 'onPointerLeave', 'onPointerMove'] as const;
 const LIGHT = [...NODE, 'color', 'temperature', 'intensity', 'castShadow', 'layers', 'mapSize', 'shadowSoftness'] as const;
 const PRIMITIVE = [...NODE, ...POINTER, 'color', 'opacity', 'transparent', 'blending', 'depthTest', 'depthWrite', 'fog', 'renderOrder'] as const;
+const ARRANGE = ['name', 'position', 'rotation', 'scale', 'visible', 'gap'] as const;
 const MATERIAL = ['color', 'opacity', 'transparent', 'blending', 'side', 'map', 'depthWrite', 'displacement', 'fog', 'alphaTest'] as const;
 
 export const KEYS = {
@@ -40,7 +43,15 @@ export const KEYS = {
   keyframes: optionSet('keyframes()', keysOf<KeyframeOptions>()(['ease', 'loop', 'delay'])),
   app: optionSet('createApp()', keysOf<AppOptions>()(['exposure', 'toneMapping', 'antialias', 'bloom', 'vignette', 'grain', 'sunRays', 'environment', 'ao',
     'background', 'backgroundBlur', 'ground', 'fog', 'clouds', 'sun', 'camera', 'controls', 'pixelRatio', 'samples', 'pauseWhenHidden', 'fallback', 'autoplay'])),
-  camera: optionSet('createApp() camera', keysOf<NonNullable<AppOptions['camera']>>()(['position', 'target', 'fov', 'orthographic', 'height', 'isometric'])),
+  camera: optionSet('createApp() camera', keysOf<CameraOptions>()(['position', 'target', 'fov', 'orthographic', 'height', 'isometric', 'fit', 'view', 'margin'])),
+  fit: optionSet('app.fit()', keysOf<FitOptions>()(['view', 'margin'])),
+  onTopOf: optionSet('onTopOf()', keysOf<OnTopOfOptions>()(['at', 'gap', 'inset'])),
+  nextTo: optionSet('nextTo()', keysOf<NextToOptions>()(['gap', 'offset'])),
+  onGround: optionSet('onGround()', keysOf<OnGroundOptions>()(['gap'])),
+  row: optionSet('row()', keysOf<RowOptions>()([...ARRANGE, 'axis', 'align'])),
+  grid: optionSet('grid()', keysOf<GridOptions>()([...ARRANGE, 'columns'])),
+  ring: optionSet('ring()', keysOf<RingOptions>()([...ARRANGE, 'radius', 'face', 'start', 'around'])),
+  stack: optionSet('stack()', keysOf<StackOptions>()([...ARRANGE])),
   appSun: optionSet('createApp() sun', keysOf<SunOptions>()(['intensity', 'color', 'temperature', 'direction', 'angle', 'mapSize', 'cascades', 'castShadow'])),
   bloom: optionSet('createApp() bloom', keysOf<Extract<PostOptions['bloom'], object>>()(['strength', 'radius'])),
   ao: optionSet('createApp() ao', keysOf<AOOptions>()(['radius', 'intensity'])),

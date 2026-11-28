@@ -11,20 +11,32 @@ Lucent is a WebGPU-first 3D library written in TypeScript. It has three ideas at
 About 47 kB min+gzip, zero dependencies, ES modules only.
 
 ```ts
-import { createApp, mesh, roundedBox, sphere, standard, looks } from 'lucent3d'
+import { createApp, mesh, roundedBox, sphere, standard, looks, onGround } from 'lucent3d'
 
-const app = await createApp('#app')
+const app = await createApp('#app', { camera: 'auto' })   // frames whatever is in the scene
 
 app.add(
   mesh({
     geometry: roundedBox(1, 1, 1, 0.12),
     material: standard({ color: '#ff2e88', roughness: 0.32, clearcoat: 0.6 }),
-    position: [0, 0.5, 0],
+    position: onGround([0, 0]),             // its bottom on the floor, whatever its size
     rotation: () => [0, app.time.value * 0.4, 0],
   }),
-  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: [-1.15, 0.38, 0.5] }),
+  mesh({ geometry: sphere(0.38), material: looks.chrome(), position: onGround([-1.15, 0.5]) }),
 )
 ```
+
+## Placement without coordinates
+
+```ts
+const desk = app.add(place(model({ … }), onGround([0, 0])))
+app.add(mesh({ geometry: lamp, position: onTopOf(desk, { at: 'back-left' }) }))
+app.add(place(chair, nextTo(desk, 'front', { gap: 0.1 })))
+app.add(stack({ position: onTopOf(desk, { at: 'right' }) }, book1, book2, book3))
+app.add(ring({ around: table, face: 'in' }, ...chairs))      // also row(), grid()
+bounds(desk)                                                // { min, max, size, center }
+```
+Placements measure the real objects (children, rotation, scale, glTF and kit models) every frame, so they follow things that move; `camera: 'auto'` and `app.fit(node, { view: 'front' })` frame the camera for you. See [`docs/layout.md`](docs/layout.md).
 
 ## Shader graphs
 

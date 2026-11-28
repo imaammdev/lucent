@@ -16,6 +16,23 @@ export class Geometry {
   /** @internal GPU resources, filled in by the renderer. */
   gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice; version?: number; storage?: boolean } | null = null;
 
+  private box: { min: Vec3; max: Vec3 } | null = null;
+  private boxVersion = -1;
+
+  /** Local-space axis-aligned box of the vertices (cached; refreshed after `changed()` or when a skin deforms it). */
+  get boundingBox(): { min: Vec3; max: Vec3 } {
+    if (!this.box || this.boxVersion !== this.version) {
+      this.box = computeBox(this.positions);
+      this.boxVersion = this.version;
+    }
+    return this.box;
+  }
+
+  set boundingBox(b: { min: Vec3; max: Vec3 }) {
+    this.box = b;
+    this.boxVersion = this.version;
+  }
+
   constructor(
     readonly positions: Float32Array,
     readonly normals: Float32Array,
@@ -57,6 +74,20 @@ export class Geometry {
     this.gpu?.index.destroy();
     this.gpu = null;
   }
+}
+
+function computeBox(p: Float32Array): { min: Vec3; max: Vec3 } {
+  if (p.length === 0) return { min: [0, 0, 0], max: [0, 0, 0] };
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const v = p[i + k];
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
+    }
+  }
+  return { min, max };
 }
 
 function computeSphere(p: Float32Array) {

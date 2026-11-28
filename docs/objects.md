@@ -17,6 +17,8 @@
 Geometry (sizes in metres; every shape is centred on its origin): `box(w, h, d)`, `roundedBox(w, h, d, radius)`, `sphere(r)`, `icosphere(r, detail)`, `plane(w, d)`, `cylinder(rTop, rBottom, h)`, `torus(r, tube)`, `torusKnot(r, tube)`. `cylinder` stands upright along y. `torus` lies in the XY plane (standing up like a wheel); `rotation: [Math.PI / 2, 0, 0]` lays it flat. `plane` lies flat (XZ), facing up. Custom: `new GeometryBuilder()` with `vertex(p, n, u, v)`, `grid(...)`, `build()`. Paths also make geometry (below).
 
 
+Placing without coordinates (all in `layout.md`): `position: onGround([x, z])`, `onTopOf(base, { at })`, `nextTo(ref, side, { gap })`, or `place(node, …)` for models and glTF scenes; `row`, `grid`, `ring`, `stack` lay children out by their real sizes; `bounds(node)` gives `{ min, max, size, center }` in world space.
+
 How the scene graph behaves:
 - Children follow their parent: meshes and lights (a `pointLight` inside a moving `group` moves with it).
 - Clicks and hovers (`onClick`, `onPointerEnter`, …) work on meshes, lines, points, sprites and text anywhere in the tree (sprites and text are hit by their whole rectangle, not their transparent pixels), at their current animated positions; the nearest one under the pointer wins. To test lines, points, sprites and text yourself: `pickPrimitives(app.scene, app.camera, x, y, width, height)` (CSS pixels on the canvas). The handler gets `{ object, point, distance, instance, event }`.
