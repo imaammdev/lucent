@@ -39,12 +39,18 @@ fn lc_fromPixels(p: vec2f, c: vec4f) -> vec4f {
 }
 /** Set per pipeline: 1 when the target is multisampled (alpha-to-coverage on). */
 override lc_msaa: f32 = 1.0;
+/** 1 for the depth-only pass (depth of field, sun rays): keep pixels that are mostly covered, write no colour. */
+override lc_depthOnly: f32 = 0.0;
 /**
  * Opaque: coverage drives alpha-to-coverage, or without MSAA a cut at half coverage (FXAA/SMAA then smooth the
  * edge like any other). \`fade\` thins sub-pixel lines and points; without MSAA they keep a 1 px core instead
  * of fading, so they don't break up or vanish. Blended: real alpha.
  */
 fn lc_primOut(col0: vec3f, alpha: f32, cover: f32, fade: f32, P: vec3f) -> vec4f {
+  if (lc_depthOnly > 0.5) {
+    if (alpha * cover < 0.5) { discard; }
+    return vec4f(0.0);
+  }
   var col = col0;
   if (prim.params2.y > 0.5) { col = lc_fog(col, P); }
   if (prim.params2.z > 0.5) { return vec4f(col, alpha * cover * fade); }
@@ -453,12 +459,14 @@ export class PrimitiveRenderer {
   }
 
   /**
-   * Draw an opaque, depth-tested primitive into a single-sampled depth32float target only (the prepass depth that
+   * Draw a depth-tested primitive (opaque, or blended text/lines that are mostly opaque) into a single-sampled depth32float target only (the prepass depth that
    * depth of field and sun rays read). Low-coverage edges are discarded. Returns false when it doesn't apply.
    */
   drawDepth(pass: GPURenderPassEncoder, p: Primitive): boolean {
     const gpu = p.gpu as PrimGPU | null;
-    if (!gpu?.instances || p.count === 0 || p.blended || !p.depthTest || p.depthWrite === false) return false;
+    // Blended ones count too (text is blended for its soft edges) unless they're additive glows or mostly see-through;
+    // the depth-only shader keeps only pixels that are at least half covered.
+    if (!gpu?.instances || p.count === 0 || p.blending === 'additive' || p.opacity < 0.5 || !p.depthTest || p.depthWrite === false) return false;
     const kind = kindOf(p);
     const key = `${kind}|depth`;
     let pipe = this.pipelines.get(key);
@@ -467,7 +475,7 @@ export class PrimitiveRenderer {
         label: `lucent ${kind}s depth`,
         layout: this.pipelineLayout,
         vertex: { module: this.module, entryPoint: `vs_${kind}` },
-        fragment: { module: this.module, entryPoint: `fs_${kind}`, targets: [], constants: { lc_msaa: 0 } },
+        fragment: { module: this.module, entryPoint: `fs_${kind}`, targets: [], constants: { lc_msaa: 0, lc_depthOnly: 1 } },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
       });
