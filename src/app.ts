@@ -10,7 +10,7 @@ import type { EnvironmentOptions, EnvironmentPreset } from './scene/environment.
 import { loadHDR, type HDRImage } from './loaders/hdr.js';
 import type { AOOptions } from './renderer/ao.js';
 import type { FrameInfo, Node } from './scene/node.js';
-import { DirectionalLight, PerspectiveCamera, kelvin, type Mesh } from './scene/objects.js';
+import { Camera, DirectionalLight, kelvin, type Mesh } from './scene/objects.js';
 import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
 import { Scene, type FogOptions, type GroundOptions, type CloudOptions } from './scene/scene.js';
 
@@ -47,7 +47,11 @@ export interface AppOptions extends PostOptions {
   clouds?: false | CloudOptions;
   /** A key light with soft shadows, matched to the environment. Default true. */
   sun?: boolean | SunOptions;
-  camera?: { position?: Vec3; target?: Vec3; fov?: number };
+  /**
+   * Where the camera starts. `orthographic: true` drops perspective (sized by `height`, world units top to
+   * bottom, default 10); `isometric: true` is orthographic from the classic 45 degree corner view of `target`.
+   */
+  camera?: { position?: Vec3; target?: Vec3; fov?: number; orthographic?: boolean; height?: number; isometric?: boolean };
   /** Orbit controls. Default true. */
   controls?: boolean | OrbitOptions;
   pixelRatio?: number;
@@ -71,7 +75,7 @@ export type FrameHandler = (info: FrameInfo) => void;
  */
 export class App {
   readonly scene: Scene;
-  readonly camera: PerspectiveCamera;
+  readonly camera: Camera;
   readonly controls: OrbitControls | null;
   /** The automatic key light (null if `sun: false`). */
   readonly sun: DirectionalLight | null;
@@ -107,9 +111,17 @@ export class App {
     if (options.fog) this.scene.setFog(options.fog);
     if (options.clouds !== undefined) this.scene.clouds = options.clouds;
 
-    this.camera = new PerspectiveCamera(options.camera?.fov ?? 40);
-    if (options.camera?.position) this.camera.position = [...options.camera.position];
-    if (options.camera?.target) this.camera.target = [...options.camera.target];
+    const co = options.camera ?? {};
+    this.camera = new Camera();
+    if (co.fov !== undefined) this.camera.fov = co.fov;
+    if (co.height !== undefined) {
+      if (!(co.height > 0)) throw new Error(`[lucent] camera.height must be a positive number of world units, got ${String(co.height)}.`);
+      this.camera.height = co.height;
+    }
+    if (co.orthographic) this.camera.orthographic = true;
+    if (co.target) this.camera.target = [...co.target];
+    if (co.isometric) this.camera.isometric(this.camera.target);
+    if (co.position) this.camera.position = [...co.position];
 
     const sunOpt = options.sun ?? true;
     this.sunAuto = sunOpt === true || (typeof sunOpt === 'object' && !sunOpt.direction && !sunOpt.color && !sunOpt.temperature && sunOpt.intensity === undefined && sunOpt.angle === undefined);

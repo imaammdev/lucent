@@ -114,6 +114,8 @@ struct P { texel: vec2f, near: f32, far: f32, focus: f32, range: f32, maxRadius:
 
 fn linearDepth(px: vec2i) -> f32 {
   let d = textureLoad(depthTex, px, 0);
+  // A negative far marks an orthographic camera, whose depth is linear.
+  if (params.far < 0.0) { return params.near - d * (params.far + params.near); }
   return params.near * params.far / (params.far - d * (params.far - params.near));
 }
 // Blur radius in pixels for a distance: none inside the focus band, growing like a lens away from it.
@@ -257,7 +259,7 @@ export class PostProcess {
   /** Depth of field: off unless enabled. Focus distance and band in metres; blur 0..1; max radius as a share of the picture height. */
   dof = { enabled: false, focus: 5, range: 0.5, blur: 0.5, maxRadius: 0.022 };
   /** @internal set by the renderer each frame. */
-  camera = { near: 0.05, far: 500 };
+  camera = { near: 0.05, far: 500, orthographic: false };
   /** Sun rays strength, 0..1. */
   sunRays = 0;
   /** @internal the sun's place on screen (uv), how much it faces the camera (0..1) and its colour. */
@@ -358,7 +360,7 @@ export class PostProcess {
       });
     }
     const o = this.dof;
-    d.queue.writeBuffer(this.dofBuf!, 0, new Float32Array([1 / src.width, 1 / src.height, this.camera.near, this.camera.far, o.focus, o.range, o.maxRadius * src.height * Math.min(1, Math.max(0, o.blur) * 2), Math.max(0.05, o.blur * 2)]));
+    d.queue.writeBuffer(this.dofBuf!, 0, new Float32Array([1 / src.width, 1 / src.height, this.camera.near, this.camera.orthographic ? -this.camera.far : this.camera.far, o.focus, o.range, o.maxRadius * src.height * Math.min(1, Math.max(0, o.blur) * 2), Math.max(0.05, o.blur * 2)]));
     const pass = enc.beginRenderPass({ colorAttachments: [{ view: this.dofTex!.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
     pass.setPipeline(this.dofPipeline);
     pass.setBindGroup(0, this.dofBG);

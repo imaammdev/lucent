@@ -36,9 +36,11 @@ fn ign(q: vec2f) -> f32 { return fract(52.9829189 * fract(dot(q, vec2f(0.0671105
   if (d >= 1.0) { return vec4f(1.0); }
   let P = viewPos(texel);
   let N = normalize(textureLoad(normalTex, texel, 0).xyz);
-  let V = normalize(-P);
+  // Orthographic cameras (proj[3][3] = 1) look straight down -z everywhere, and size doesn't shrink with depth.
+  let ortho = frame.proj[3][3] > 0.5;
+  let V = select(normalize(-P), vec3f(0.0, 0.0, 1.0), ortho);
   // Radius in pixels at this depth.
-  let rPx = p.radius * frame.proj[1][1] * 0.5 * p.fullH / max(-P.z, 1e-3);
+  let rPx = p.radius * frame.proj[1][1] * 0.5 * p.fullH / select(max(-P.z, 1e-3), 1.0, ortho);
   if (rPx < 1.5) { return vec4f(1.0); }
   let radiusPx = min(rPx, 160.0);
   let noise = ign(in.pos.xy);

@@ -3,7 +3,7 @@ import { Color } from '../math/color.js';
 import { Material, StandardMaterial } from '../material/material.js';
 import { m4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
-import { InstancedMesh, Mesh, type PerspectiveCamera } from '../scene/objects.js';
+import { InstancedMesh, Mesh, type Camera } from '../scene/objects.js';
 import { DirectionalLight, Light, type AnyLight } from '../scene/lights.js';
 import type { Scene } from '../scene/scene.js';
 import type { Node } from '../scene/node.js';
@@ -275,7 +275,7 @@ export class Renderer {
 
   // ---------------------------------------------------------------- frame
 
-  render(scene: Scene, camera: PerspectiveCamera, time = 0) {
+  render(scene: Scene, camera: Camera, time = 0) {
     const t0 = performance.now();
     this.resize();
     scene.updateWorld();
@@ -401,7 +401,7 @@ export class Renderer {
       this.post.renderRays(enc, this.ao.depthTexture);
     }
     if (this.post.dof.enabled && this.ao.depthTexture) {
-      this.post.camera = { near: camera.near, far: camera.far };
+      this.post.camera = { near: camera.near, far: camera.far, orthographic: camera.orthographic };
       this.post.renderDof(enc, this.ao.depthTexture);
     }
     this.post.render(enc, this.context.getCurrentTexture().createView(), time, transparent);
@@ -435,7 +435,7 @@ export class Renderer {
     return { center: v3.lerp(min, max, 0.5), radius: Math.max(0.25, v3.distance(min, max) / 2) };
   }
 
-  private writeFrame(scene: Scene, camera: PerspectiveCamera, time: number) {
+  private writeFrame(scene: Scene, camera: Camera, time: number) {
     const f = new Float32Array(this.frameData);
     const u = new Uint32Array(this.frameData);
     const env = scene.environment;

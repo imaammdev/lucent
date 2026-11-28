@@ -118,6 +118,8 @@ export interface CameraPose {
   target: Place;
   /** Field of view in degrees. Default: the camera's current fov. */
   fov?: number;
+  /** Orthographic cameras: world units visible top to bottom (zoom). Default: the camera's current height. */
+  height?: number;
 }
 
 export interface Shot {
@@ -177,6 +179,8 @@ export function shots(app: App, list: readonly Shot[], options: ShotOptions = {}
     app.camera.target = v3.lerp(where(a.target), where(b.target), k);
     const fa = a.fov ?? app.camera.fov, fb = b.fov ?? fa;
     app.camera.fov = fa + (fb - fa) * k;
+    const ha = a.height ?? app.camera.height, hb = b.height ?? ha;
+    app.camera.height = ha + (hb - ha) * k;
     if (black) {
       let o = 0;
       const h = fadeTime / 2;
