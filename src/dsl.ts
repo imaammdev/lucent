@@ -9,7 +9,10 @@ import { bind, isReactive, read, type MaybeReactive } from './reactive.js';
 import { Group, Node, type FrameCallback } from './scene/node.js';
 import { InstancedMesh, Mesh, type PointerHandler } from './scene/objects.js';
 import { DirectionalLight, PointLight, RectAreaLight, SpotLight, kelvin, type Light } from './scene/lights.js';
-import { Lines, Points, type LinePoints, type PointPositions, type Primitive, type PrimitiveBlending } from './scene/primitives.js';
+import { Lines, Points, Sprites, type LinePoints, type PointPositions, type Primitive, type PrimitiveBlending } from './scene/primitives.js';
+import { Text } from './scene/text.js';
+import { resolveAnchor, type TextAlign, type TextAnchor } from './text/layout.js';
+import { GLYPH_PX, GLYPH_SPREAD } from './text/atlas.js';
 import type { Texture } from './material/texture.js';
 
 type R<T> = MaybeReactive<T>;
@@ -402,4 +405,181 @@ export function points(p: PointsProps): Points {
   n.own(p.softness !== undefined ? bind(p.softness, (v) => (n.softness = Math.max(0, Math.min(1, v)))) : undefined);
   if (p.map) n.map = p.map;
   return applyPrimitive(n, p, 'points');
+}
+
+// ---------------------------------------------------------------- sprites
+
+interface SpriteBaseProps extends Omit<PrimitiveProps<Sprites>, 'rotation'> {
+  /** The image (a canvasTexture icon, a loaded PNG, a render target). Its alpha cuts the shape. None: a plain rectangle in `color`. */
+  map?: R<Texture | null>;
+  /** Height, with the width following the image's aspect (one frame of it with `grid`); or `[width, height]`. Metres (default 1), or pixels with `sizeAttenuation: false` (default 32). */
+  size?: R<number | readonly [number, number]>;
+  /** Further away looks smaller (size in metres). Default true; false = fixed pixel size, like an icon on screen. */
+  sizeAttenuation?: boolean;
+  /** Which point of the sprite sits at its position, 0..1: `[0.5, 0.5]` centre (default), `[0.5, 0]` bottom middle (stands on the spot). */
+  center?: R<readonly [number, number]>;
+  /** Screen-space rotation in radians, counter-clockwise. */
+  rotation?: R<number>;
+  /** Cut away pixels with alpha below this (0..1), for crisp cut-outs. Default 0. */
+  alphaTest?: number;
+  /** Sprite sheet: the map is a grid of `[columns, rows]` frames, numbered left to right, top to bottom. */
+  grid?: readonly [number, number];
+}
+
+export interface SpriteProps extends SpriteBaseProps {
+  /** Which frame of the `grid` to show (wraps around); animate it for flip-book animation. */
+  frame?: R<number>;
+}
+
+export interface SpritesProps extends SpriteBaseProps {
+  /** Where the sprites are. Can be a signal or getter: they follow. */
+  positions: R<PointPositions>;
+  /** One colour per sprite (multiplies the map). */
+  colors?: R<readonly ColorInput[]>;
+  /** One size multiplier per sprite. */
+  sizes?: R<readonly number[]>;
+  /** One sprite-sheet frame per sprite (see `grid`). */
+  frames?: R<readonly number[]>;
+  /** One extra screen-space rotation per sprite, radians. */
+  rotations?: R<readonly number[]>;
+}
+
+function pair(what: string, v: readonly number[]): [number, number] {
+  if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => Number.isFinite(n))) throw new Error(`[lucent] ${what} must be [x, y], got ${JSON.stringify(v)}`);
+  return [v[0], v[1]];
+}
+
+function applySprite(n: Sprites, p: SpriteBaseProps, what: string): Sprites {
+  if (p.sizeAttenuation !== undefined) n.sizeAttenuation = p.sizeAttenuation;
+  n.size = n.sizeAttenuation ? 1 : 32;
+  n.own(p.size !== undefined ? bind(p.size, (v) => {
+    n.size = typeof v === 'number' ? positive(`${what} size`, v) : (pair(`${what} size`, v).map((x) => positive(`${what} size`, x)) as [number, number]);
+  }) : undefined);
+  n.own(p.map !== undefined ? bind(p.map, (m) => (n.map = m ?? null)) : undefined);
+  n.own(p.center !== undefined ? bind(p.center, (c) => (n.center = pair(`${what} center`, c))) : undefined);
+  n.own(p.rotation !== undefined ? bind(p.rotation, (a) => {
+    if (typeof a !== 'number') throw new Error(`[lucent] ${what} rotation is a screen-space angle in radians (a number), got ${JSON.stringify(a)}. A sprite always faces the camera.`);
+    n.angle = a;
+  }) : undefined);
+  if (p.alphaTest !== undefined) {
+    if (!(p.alphaTest >= 0 && p.alphaTest <= 1)) throw new Error(`[lucent] ${what} alphaTest must be between 0 and 1, got ${p.alphaTest}`);
+    n.alphaTest = p.alphaTest;
+  }
+  if (p.grid !== undefined) {
+    const g = pair(`${what} grid`, p.grid);
+    if (!g.every((k) => Number.isInteger(k) && k >= 1)) throw new Error(`[lucent] ${what} grid must be [columns, rows] of whole numbers ≥ 1, got ${JSON.stringify(p.grid)}`);
+    n.grid = g;
+  }
+  return applyPrimitive(n, { ...p, rotation: undefined } as PrimitiveProps<Sprites>, what);
+}
+
+/**
+ * A camera-facing image (always faces the camera, stays upright on screen): icons, markers, distant trees,
+ * flip-book effects. `sprite({ map: icon, size: 0.5, position: [0, 2, 0] })`. Unlit; no shadows.
+ */
+export function sprite(p: SpriteProps = {}): Sprites {
+  const n = new Sprites();
+  if (p.frame !== undefined) n.own(bind(p.frame, (f) => n.setSprites([[0, 0, 0]], { frames: [f] })));
+  else n.setSprites([[0, 0, 0]]);
+  return applySprite(n, p, 'sprite');
+}
+
+/** Many camera-facing images in one draw call, each with its own position, colour, size, frame and rotation. */
+export function sprites(p: SpritesProps): Sprites {
+  if (p.positions === undefined) throw new Error('[lucent] sprites() needs `positions`: an array of [x, y, z] or a Float32Array');
+  const n = new Sprites();
+  const opt = <T>(v: R<T> | undefined) => (v !== undefined ? read(v) : null);
+  const shape = () => ({ pos: read(p.positions), colors: opt(p.colors), sizes: opt(p.sizes), frames: opt(p.frames), rotations: opt(p.rotations) });
+  const apply = (s: ReturnType<typeof shape>) => n.setSprites(s.pos, s);
+  if ([p.positions, p.colors, p.sizes, p.frames, p.rotations].some(isReactive)) n.own(bind(shape, apply));
+  else apply(shape());
+  return applySprite(n, p, 'sprites');
+}
+
+// ---------------------------------------------------------------- text
+
+export interface TextOutline {
+  /** Thickness as a fraction of the font size (0.05–0.15 reads well; at most 0.2). Default 0.1. */
+  width?: R<number>;
+  /** Default black. */
+  color?: R<ColorInput>;
+  /** 0..1. Default 1. */
+  opacity?: R<number>;
+}
+
+export interface TextProps extends PrimitiveProps<Text> {
+  /** Font size (the em height): metres (default 0.25), or pixels with `sizeAttenuation: false` (default 16). */
+  size?: R<number>;
+  /** CSS font family: any font the page has (system fonts, or a web font loaded with @font-face). */
+  font?: string;
+  /** 'normal', 'bold', or 100..900. */
+  weight?: R<string | number>;
+  /** 'normal' or 'italic'. */
+  style?: 'normal' | 'italic';
+  /** Lines line up 'left', 'center' (default) or 'right'. */
+  align?: R<TextAlign>;
+  /** Which point of the text block sits at the position: 'center' (default), 'bottom' (labels above things), 'top-left', …, or [x, y] 0..1. */
+  anchor?: R<TextAnchor>;
+  /** Wrap lines wider than this (same units as size). */
+  maxWidth?: R<number>;
+  /** Line spacing as a multiple of size. Default 1.2. */
+  lineHeight?: R<number>;
+  /** An outline round the letters: `{ width: 0.1, color: 'black' }`. */
+  outline?: TextOutline | false;
+  /** Always face the camera (default true). False: a flat plane in the node's orientation (signs on walls), facing +Z. */
+  billboard?: boolean;
+  /** Billboard text further away looks smaller (default true). False: a fixed pixel size, like a HUD label. */
+  sizeAttenuation?: boolean;
+}
+
+const ALIGNS: readonly TextAlign[] = ['left', 'center', 'right'];
+/** Widest outline the distance field can hold, as a fraction of the font size. */
+export const MAX_TEXT_OUTLINE = (GLYPH_SPREAD - 0.5) / GLYPH_PX;
+
+/**
+ * Crisp text in 3D (signed distance fields: sharp at any size and distance). `content` can be a string,
+ * number, signal or getter; it re-lays out when it changes. Billboards face the camera; `billboard: false`
+ * lays it flat in the node's XY plane. `text('Hello', { size: 0.4, color: 'white', outline: { width: 0.1 } })`.
+ */
+export function text(content: R<string | number>, p: TextProps = {}): Text {
+  if (content === undefined || content === null) throw new Error("[lucent] text() needs the text to show as its first argument, e.g. text('Hello', { size: 0.3 })");
+  const n = new Text();
+  n.own(bind(content, (v) => {
+    if (typeof v !== 'string' && typeof v !== 'number') throw new Error(`[lucent] text content must be a string or number, got ${JSON.stringify(v)}`);
+    n.text = String(v);
+  }));
+  if (p.billboard !== undefined) n.billboard = p.billboard;
+  if (p.sizeAttenuation !== undefined) n.sizeAttenuation = p.sizeAttenuation;
+  n.size = n.sizeAttenuation || !n.billboard ? 0.25 : 16;
+  n.own(p.size !== undefined ? bind(p.size, (v) => (n.size = positive('text size', v))) : undefined);
+  if (p.font !== undefined) {
+    if (typeof p.font !== 'string' || !p.font.trim()) throw new Error(`[lucent] text font must be a CSS font family like 'Georgia, serif', got ${JSON.stringify(p.font)}`);
+    n.font = p.font;
+  }
+  n.own(p.weight !== undefined ? bind(p.weight, (v) => (n.weight = v)) : undefined);
+  if (p.style !== undefined) {
+    if (p.style !== 'normal' && p.style !== 'italic') throw new Error(`[lucent] text style must be 'normal' or 'italic', got ${JSON.stringify(p.style)}`);
+    n.style = p.style;
+  }
+  n.own(p.align !== undefined ? bind(p.align, (v) => {
+    if (!ALIGNS.includes(v)) throw new Error(`[lucent] text align must be 'left', 'center' or 'right', got ${JSON.stringify(v)}`);
+    n.align = v;
+  }) : undefined);
+  n.own(p.anchor !== undefined ? bind(p.anchor, (v) => (n.anchor = resolveAnchor(v))) : undefined);
+  n.own(p.maxWidth !== undefined ? bind(p.maxWidth, (v) => (n.maxWidth = positive('text maxWidth', v))) : undefined);
+  n.own(p.lineHeight !== undefined ? bind(p.lineHeight, (v) => (n.lineHeight = positive('text lineHeight', v))) : undefined);
+  if (p.outline) {
+    const o = p.outline;
+    n.outlineWidth = 0.1;
+    n.own(o.width !== undefined ? bind(o.width, (w) => {
+      if (!(w >= 0 && w <= MAX_TEXT_OUTLINE + 1e-9)) throw new Error(`[lucent] text outline.width is a fraction of the font size, between 0 and ${MAX_TEXT_OUTLINE.toFixed(2)}; got ${w}`);
+      n.outlineWidth = w;
+    }) : undefined);
+    n.own(o.color !== undefined ? bind(o.color, (c) => (n.outlineColor = Color.from(c))) : undefined);
+    n.own(o.opacity !== undefined ? bind(o.opacity, (v) => {
+      if (!(v >= 0 && v <= 1)) throw new Error(`[lucent] text outline.opacity must be between 0 and 1, got ${v}`);
+      n.outlineOpacity = v;
+    }) : undefined);
+  }
+  return applyPrimitive(n, p, 'text');
 }
