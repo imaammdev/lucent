@@ -19,6 +19,15 @@ const CHROME_GPU_ARGS = process.platform === 'darwin'
   ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
   : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'];
 
+/**
+ * Files the scene fetches by absolute URL ('/assets/robot.glb', '/textures/wood.jpg') are served like a dev server
+ * serving the project would: from ./public if there is one, else from the current folder.
+ */
+function projectFiles() {
+  const pub = join(process.cwd(), 'public');
+  return existsSync(pub) ? pub : process.cwd();
+}
+
 /** An installed Chrome to use when --chrome isn't given; undefined falls back to Playwright's own browser. */
 function findChrome() {
   return ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => existsSync(p));
@@ -140,7 +149,7 @@ try {
 </script></body></html>`);
 
   const server = await createServer({
-    root, configFile: false, logLevel: 'silent',
+    root, configFile: false, logLevel: 'silent', publicDir: projectFiles(),
     resolve: { alias: aliases() },
     server: { port: 0, host: '127.0.0.1', hmr: false, fs: { allow: [root, dirname(scene), pkgRoot, process.cwd()] } },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -561,7 +570,7 @@ try {
 } catch (e) { state.error = String((e && e.stack) || e); }
 </script></body></html>`);
   const server = await createServer({
-    root, configFile: false, logLevel: 'silent', resolve: { alias: aliases() },
+    root, configFile: false, logLevel: 'silent', publicDir: projectFiles(), resolve: { alias: aliases() },
     server: { port: 0, host: '127.0.0.1', hmr: false, fs: { allow: [root, dirname(scene), pkgRoot, process.cwd()] } },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
