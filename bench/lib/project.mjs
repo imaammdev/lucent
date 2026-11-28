@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 export const BENCH = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO = resolve(BENCH, '..');
 export const THREE_DIR = join(BENCH, 'node_modules', 'three');
-export const DEFAULT_DOCS = join(REPO, 'llms.txt');
+export const DEFAULT_DOCS = join(REPO, 'docs'); // the core (docs/llms.txt) plus topic files; --docs llms-full.txt for the old single guide
 
 export const LIBS = {
   lucent: {

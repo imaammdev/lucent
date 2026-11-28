@@ -41,7 +41,7 @@ standard({
 
 ## For AI agents
 
-Point your agent at [`llms.txt`](https://lucent.youget.ai/llms.txt): the whole API on one page, with rules and recipes. Then let it check its own work:
+Point your agent at [`llms.txt`](https://lucent.youget.ai/llms.txt): a ~2k-token core (rules, the most-used calls, and which topic file in `docs/` to read for what). Agents read topics only when they need them, which cut agent cost by about 40% in our benchmark versus one big guide (still available as `llms-full.txt`). Then let it check its own work:
 
 ```sh
 npx lucent check scene.ts --at 0,2,5   # renders headless, saves screenshots, reports errors and empty or black frames
@@ -122,7 +122,10 @@ The website (lucent.youget.ai: landing page, docs, examples) lives in its own re
 ```
 src/            the library (renderer, scene, materials, shapes, characters, animation, game, weather, shader compiler, loaders)
 bin/lucent.mjs  the CLI: check (screenshots and a report) and render (MP4)
-llms.txt        the guide for AI agents: the whole API, rules and recipes on one page
+llms.txt        the guide for AI agents: a small core that points to docs/ topics
+docs/           topic files for agents (characters, animation, games, …)
+llms-full.txt   the whole guide on one page
+bench/          agent benchmark: Lucent vs three.js (tokens, cost, turns, quality)
 test/           unit tests
 ```
 
