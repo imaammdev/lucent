@@ -21,7 +21,7 @@ struct Frame {
   counts: vec4u,       // directional lights, total lights, ao on, -
   cascades: vec4f,     // cascade far distances (view depth)
   aoParams: vec4f,     // ao intensity, floor-to-sky sweep height (dir.y), ground wetness, fog height (0 = uniform)
-  clouds: vec4f,       // cover, wind x, wind z (m/s), -
+  clouds: vec4f,       // cover, wind x, wind z (m/s), w: orthographic fog start (view depth)
   cloudColor: vec4f,   // rgb, ground pattern (0 none, 1 forest, 2 grass, 3 dirt, 4 sand)
 }
 struct Light {
@@ -277,12 +277,15 @@ fn lc_fogColor(dir: vec3f) -> vec3f {
 }
 
 /** How much of the light along a view ray of length d, from the camera to P, survives the fog. */
-fn lc_fogTransmit(P: vec3f, d: f32) -> f32 {
+fn lc_fogTransmit(P: vec3f, d: f32) -> f32 { return lc_fogTransmitFrom(frame.cameraPos.y, P, d); }
+
+/** Same, for a ray of length d that starts at height yStart (not necessarily the camera) and ends at P. */
+fn lc_fogTransmitFrom(yStart: f32, P: vec3f, d: f32) -> f32 {
   let h = frame.aoParams.w;
   if (h <= 0.0) { return exp(-d * frame.fog.w); }
   // Height fog: density falls off as exp(-(y - ground) / h); integrate it exactly along the ray.
   let g = frame.bgParams.z;
-  let y0 = frame.cameraPos.y - g;
+  let y0 = yStart - g;
   let y1 = P.y - g;
   var od: f32;
   if (abs(y1 - y0) < 1e-3) { od = frame.fog.w * exp(-y0 / h) * d; }
@@ -292,6 +295,13 @@ fn lc_fogTransmit(P: vec3f, d: f32) -> f32 {
 
 fn lc_fog(col: vec3f, P: vec3f) -> vec3f {
   if (frame.fog.w <= 0.0) { return col; }
+  if (frame.proj[3][3] > 0.5) {
+    // Orthographic: the camera is a placement, not an eye (an isometric one sits ~30 m back), so measure fog
+    // along the parallel view ray from a plane in front of the target (clouds.w), not from the camera.
+    let dir = -lc_toEye(P);
+    let d = max(-(frame.view * vec4f(P, 1.0)).z - frame.clouds.w, 0.0);
+    return mix(lc_fogColor(dir), col, lc_fogTransmitFrom(P.y - dir.y * d, P, d));
+  }
   let d = distance(P, frame.cameraPos.xyz);
   let dir = (P - frame.cameraPos.xyz) / max(d, 1e-4);
   return mix(lc_fogColor(dir), col, lc_fogTransmit(P, d));

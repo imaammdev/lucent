@@ -622,7 +622,9 @@ export class Renderer {
     const cover = sc === false ? 0 : sc?.cover ?? ec?.cover ?? 0;
     const cc = sc && sc.color !== undefined ? Color.from(sc.color) : ec?.color ?? new Color(1, 1, 1);
     const speed = sc ? sc.speed ?? 12 : 12, dir = ((sc ? sc.direction ?? 30 : 30) * Math.PI) / 180;
-    f.set([cover, speed * Math.sin(dir), -speed * Math.cos(dir), 0], 128);
+    // Orthographic fog starts half a picture-height in front of what the camera looks at (see lc_fog).
+    const fogStart = camera.orthographic ? Math.max(0, v3.distance(camera.worldPosition, camera.target) - camera.height / 2) : 0;
+    f.set([cover, speed * Math.sin(dir), -speed * Math.cos(dir), fogStart], 128);
     const pattern = { none: 0, forest: 1, grass: 2, dirt: 3, sand: 4 }[g.pattern] ?? 0;
     f.set([cc.r, cc.g, cc.b, pattern], 132);
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frameData);
