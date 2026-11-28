@@ -75,6 +75,11 @@ function docsRows(o, libs) {
 }
 
 const o = parseArgs(process.argv.slice(2));
+// The evaluator's page probe imports three (to measure three.js scenes); Vite needs it installed even for Lucent runs.
+if (!o.list && !o.summary && !existsSync(join(BENCH, 'node_modules', 'three'))) {
+  console.error('bench: three is not installed for the benchmark. Run `cd bench && npm install` once, then try again.');
+  process.exit(2);
+}
 const { tasks: allTasks, version: taskVersion } = JSON.parse(readFileSync(join(BENCH, 'tasks.json'), 'utf8'));
 
 if (o.list) {

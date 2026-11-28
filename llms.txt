@@ -25,7 +25,7 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 - Units: metres and seconds. Rotations in radians; light cone `angle`, sun `angle` and `fov` in degrees.
 - +y is up; the floor is at y = 0. Models face +z. Facing +z, the right-hand side is -x.
 - Don't compute heights, spacing or camera distances: place with helpers (they measure real bounds, follow moving things, work on meshes, groups, models, glTF and kit). `position: onGround([x, z])` stands anything on the floor; `onTopOf(desk, { at: 'back-left' })`, `nextTo(desk, 'front', { gap: 0.2 })`; `row`/`grid`/`ring`/`stack` lay out by size. A plain `[x, y, z]` puts the object's centre there (shapes are centred on their origin).
-- Let the camera frame the scene: `createApp(el, { camera: 'auto' })`, not a guessed position.
+- Let the camera frame the scene: `createApp(el, { camera: 'auto' })`, not a guessed position. Close-up or product shot of one thing: `camera: { fit: watch, view: 'three-quarter', margin: 0.05 }` (or `app.fit(watch)` once it exists) so it fills the frame.
 - Animate from time, not by adding up `dt`: `rotation: () => [0, app.time.value * 0.5, 0]`, or `tween`/`keyframes`. That makes `seek(t)` and video exact.
 - Use `rng(seed)` (`r()`, `r.range(a, b)`), never `Math.random`, so the scene is the same every run.
 - Unknown option names throw with the fix (`mesh() has no option "postion". Did you mean "position"?`; material options passed to `mesh` say to put them in the material). Apply it; don't guess again.

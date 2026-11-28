@@ -256,7 +256,22 @@ B.inView = () => {
 };
 
 /** Everything readable on the page: DOM text, 2D-canvas text, 3D font text. */
-B.allText = () => [document.body?.innerText ?? '', ...B.texts].join('\n');
+B.allText = () => [document.body?.innerText ?? '', ...B.texts, ...sceneTexts()].join('\n');
+
+/**
+ * Lucent's 3D text rasterizes glyphs one character at a time (into an SDF atlas), so the canvas hook only sees single
+ * letters. Read the strings from the scene's text nodes instead (visible ones only).
+ */
+function sceneTexts() {
+  const out = [];
+  const walk = (n) => {
+    if (!n || n.visible === false) return;
+    if (typeof n.text === 'string' && n.layout !== undefined && n.text) out.push(n.text);
+    for (const c of n.children || []) walk(c);
+  };
+  for (const a of globalThis.__lucentApps || []) walk(a.scene);
+  return out;
+}
 
 /** Luminance mean and std dev of a PNG (base64), plus a small grey thumbnail for diffs. */
 B.imageStats = async (b64) => {
