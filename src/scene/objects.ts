@@ -6,18 +6,18 @@ import { m4 } from '../math/mat4.js';
 import { quat, type Quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 
-export interface PointerHit {
-  object: Mesh;
+export interface PointerHit<T = Mesh> {
+  object: T;
   /** World-space hit point. */
   point: Vec3;
   distance: number;
-  /** Instance index for instanced meshes. */
+  /** Instance index for instanced meshes; for lines and points, which segment or point. */
   instance: number;
   /** The DOM event. */
   event: PointerEvent | MouseEvent;
 }
 
-export type PointerHandler = (hit: PointerHit) => void;
+export type PointerHandler<T = Mesh> = (hit: PointerHit<T>) => void;
 
 /** Geometry drawn with a material. */
 export class Mesh extends Node {

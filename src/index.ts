@@ -52,3 +52,4 @@ export { GltfClip, GltfMorph, type ClipPlayOptions, type GltfTrack, type GltfPat
 export { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
 export { RenderTexture } from './material/texture.js';
 export { Mirror, MirrorCamera, type MirrorOptions } from './scene/mirror.js';
+export { pickPrimitives, type PrimitiveHit, type PickPrimitivesOptions } from './scene/pick-primitives.js';

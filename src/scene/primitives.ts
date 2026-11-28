@@ -2,6 +2,7 @@ import { Node } from './node.js';
 import { Color, type ColorInput } from '../math/color.js';
 import type { Vec3 } from '../math/vec3.js';
 import type { Texture } from '../material/texture.js';
+import type { PointerHandler } from './objects.js';
 
 /** Floats per line segment in the GPU buffer: A (xyz, distance), B (xyz, distance), colour A, colour B. */
 export const SEGMENT_FLOATS = 16;
@@ -161,8 +162,17 @@ export abstract class Primitive extends Node {
   fog = true;
   /** Draw order inside the same pass (higher = later). */
   renderOrder = 0;
+  /** Pointer handlers, like a mesh's. The hit's `instance` is the segment or point under the pointer. */
+  onClick: PointerHandler<Primitive> | null = null;
+  onPointerEnter: PointerHandler<Primitive> | null = null;
+  onPointerLeave: PointerHandler<Primitive> | null = null;
+  onPointerMove: PointerHandler<Primitive> | null = null;
   /** @internal per-object GPU state */
   gpu: unknown = null;
+
+  get interactive() {
+    return !!(this.onClick || this.onPointerEnter || this.onPointerLeave || this.onPointerMove);
+  }
 
   /** @internal packed instance data; bump `version` when it changes. */
   data: Float32Array = new Float32Array(0);

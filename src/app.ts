@@ -10,8 +10,10 @@ import type { EnvironmentOptions, EnvironmentPreset } from './scene/environment.
 import { loadHDR, type HDRImage } from './loaders/hdr.js';
 import type { AOOptions } from './renderer/ao.js';
 import type { FrameInfo, Node } from './scene/node.js';
-import { Camera, DirectionalLight, kelvin, type Mesh } from './scene/objects.js';
+import { Camera, DirectionalLight, kelvin, type Mesh, type PointerHandler, type PointerHit } from './scene/objects.js';
 import { rayFromCamera, raycast, type Hit } from './scene/raycast.js';
+import { pickPrimitives } from './scene/pick-primitives.js';
+import type { Primitive } from './scene/primitives.js';
 import { Scene, type FogOptions, type GroundOptions, type CloudOptions } from './scene/scene.js';
 import { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
 import { Mirror, type MirrorOptions } from './scene/mirror.js';
@@ -99,7 +101,7 @@ export class App {
   private elapsed = 0;
   private frameCount = 0;
   private pointer: { x: number; y: number; event: PointerEvent } | null = null;
-  private hovered: { mesh: Mesh; instance: number } | null = null;
+  private hovered: { target: Mesh | Primitive; instance: number } | null = null;
   private downAt: { x: number; y: number } | null = null;
   private cleanups: (() => void)[] = [];
   private sunAuto: boolean;
@@ -150,8 +152,8 @@ export class App {
     const onUp = (e: PointerEvent) => {
       if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 5) return;
       this.downAt = null;
-      const hit = this.pickAt(e.clientX, e.clientY, (m) => !!m.onClick);
-      if (hit) hit.object.onClick!({ ...hit, event: e });
+      const hit = this.pickPointer(e.clientX, e.clientY, (o) => !!o.onClick);
+      if (hit) (hit.object.onClick as PointerHandler<Mesh | Primitive>)({ ...hit, event: e });
     };
     const onLeave = () => (this.pointer = null);
     canvas.addEventListener('pointermove', onMove);
@@ -243,18 +245,28 @@ export class App {
     return hits[0] ?? null;
   }
 
+  /** Nearest mesh, line or point under the pointer, for pointer events. */
+  private pickPointer(clientX: number, clientY: number, filter: (o: Mesh | Primitive) => boolean): PointerTarget | null {
+    const mesh = this.pickAt(clientX, clientY, filter);
+    const r = this.canvas.getBoundingClientRect();
+    const prim = pickPrimitives(this.scene, this.camera, clientX - r.left, clientY - r.top, r.width, r.height, { filter })[0] ?? null;
+    if (!prim) return mesh;
+    return !mesh || prim.distance <= mesh.distance ? prim : mesh;
+  }
+
   private updateHover() {
-    let next: Hit | null = null;
-    if (this.pointer) next = this.pickAt(this.pointer.x, this.pointer.y, (m) => m.interactive);
+    let next: PointerTarget | null = null;
+    if (this.pointer) next = this.pickPointer(this.pointer.x, this.pointer.y, (o) => o.interactive);
     const prev = this.hovered;
-    const same = prev && next && prev.mesh === next.object && prev.instance === next.instance;
+    const same = prev && next && prev.target === next.object && prev.instance === next.instance;
     const event = this.pointer?.event ?? new PointerEvent('pointerleave');
+    const call = (h: PointerHandler<Mesh> | PointerHandler<Primitive> | null, hit: PointerHit<Mesh | Primitive>) => (h as PointerHandler<Mesh | Primitive> | null)?.(hit);
     if (!same) {
-      if (prev) prev.mesh.onPointerLeave?.({ object: prev.mesh, point: [0, 0, 0], distance: 0, instance: prev.instance, event });
-      if (next) next.object.onPointerEnter?.({ ...next, event });
-      this.hovered = next ? { mesh: next.object, instance: next.instance } : null;
+      if (prev) call(prev.target.onPointerLeave, { object: prev.target, point: [0, 0, 0], distance: 0, instance: prev.instance, event });
+      if (next) call(next.object.onPointerEnter, { ...next, event });
+      this.hovered = next ? { target: next.object, instance: next.instance } : null;
     }
-    if (next) next.object.onPointerMove?.({ ...next, event });
+    if (next) call(next.object.onPointerMove, { ...next, event });
     this.canvas.style.cursor = next && (next.object.onClick || next.object.onPointerEnter) ? 'pointer' : '';
   }
 
@@ -410,3 +422,5 @@ export async function createApp(target: string | HTMLElement, options: AppOption
   else app.seek(0);
   return app;
 }
+
+type PointerTarget = Omit<PointerHit<Mesh | Primitive>, 'event'>;

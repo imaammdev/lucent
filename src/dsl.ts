@@ -291,6 +291,11 @@ interface PrimitiveProps<T extends Primitive> extends NodeProps<T> {
   /** Fade into the scene's fog. Default true. */
   fog?: boolean;
   renderOrder?: number;
+  /** Click handler. `hit.instance` is the segment or point clicked; a few pixels of slack make thin lines easy to hit. */
+  onClick?: PointerHandler<Primitive>;
+  onPointerEnter?: PointerHandler<Primitive>;
+  onPointerLeave?: PointerHandler<Primitive>;
+  onPointerMove?: PointerHandler<Primitive>;
 }
 
 function applyPrimitive<T extends Primitive>(n: T, p: PrimitiveProps<T>, what: string): T {
@@ -308,6 +313,10 @@ function applyPrimitive<T extends Primitive>(n: T, p: PrimitiveProps<T>, what: s
   if (p.depthWrite !== undefined) n.depthWrite = p.depthWrite;
   if (p.fog !== undefined) n.fog = p.fog;
   if (p.renderOrder !== undefined) n.renderOrder = p.renderOrder;
+  if (p.onClick) n.onClick = p.onClick;
+  if (p.onPointerEnter) n.onPointerEnter = p.onPointerEnter;
+  if (p.onPointerLeave) n.onPointerLeave = p.onPointerLeave;
+  if (p.onPointerMove) n.onPointerMove = p.onPointerMove;
   return applyNodeProps(n, p);
 }
 
