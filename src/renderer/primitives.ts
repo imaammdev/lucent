@@ -452,6 +452,33 @@ export class PrimitiveRenderer {
     return pipe;
   }
 
+  /**
+   * Draw an opaque, depth-tested primitive into a single-sampled depth32float target only (the prepass depth that
+   * depth of field and sun rays read). Low-coverage edges are discarded. Returns false when it doesn't apply.
+   */
+  drawDepth(pass: GPURenderPassEncoder, p: Primitive): boolean {
+    const gpu = p.gpu as PrimGPU | null;
+    if (!gpu?.instances || p.count === 0 || p.blended || !p.depthTest || p.depthWrite === false) return false;
+    const kind = kindOf(p);
+    const key = `${kind}|depth`;
+    let pipe = this.pipelines.get(key);
+    if (!pipe) {
+      pipe = this.device.createRenderPipeline({
+        label: `lucent ${kind}s depth`,
+        layout: this.pipelineLayout,
+        vertex: { module: this.module, entryPoint: `vs_${kind}` },
+        fragment: { module: this.module, entryPoint: `fs_${kind}`, targets: [], constants: { lc_msaa: 0 } },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+      });
+      this.pipelines.set(key, pipe);
+    }
+    pass.setPipeline(pipe);
+    pass.setBindGroup(1, this.bind(p, gpu));
+    pass.draw(6, p.count);
+    return true;
+  }
+
   /** Returns false when there was nothing to draw. Group 0 must already hold the frame bind group. */
   draw(pass: GPURenderPassEncoder, p: Primitive): boolean {
     const gpu = p.gpu as PrimGPU | null;

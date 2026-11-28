@@ -577,6 +577,18 @@ export class Renderer {
       this.device.queue.submit([enc.finish()]);
       return;
     }
+    if (main && (this.post.sunRays > 0 || this.post.dof.enabled) && this.ao.depthTexture && solidPrims.length) {
+      // Lines, points, sprites and text aren't in the depth prepass (they'd darken things in the AO). Add the opaque
+      // ones now, after AO, so depth of field focuses on them and they block sun rays like the meshes around them.
+      const pass = enc.beginRenderPass({
+        label: 'lucent primitive depth',
+        colorAttachments: [],
+        depthStencilAttachment: { view: this.ao.depthTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' },
+      });
+      pass.setBindGroup(0, this.frameBindGroup!);
+      for (const p of solidPrims) this.primitives.drawDepth(pass, p);
+      pass.end();
+    }
     if (main && this.post.sunRays > 0 && this.ao.depthTexture) {
       // Where the sun is on screen, and whether it's in front of the camera.
       const sunLight = lights.find((l) => l instanceof DirectionalLight) as DirectionalLight | undefined;
