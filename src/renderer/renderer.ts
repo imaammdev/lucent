@@ -17,6 +17,7 @@ import { BACKGROUND_SHADER, CLUSTER, GROUND_SHADER } from './wgsl.js';
 import { AmbientOcclusion, type AOOptions } from './ao.js';
 import { Primitive } from '../scene/primitives.js';
 import { PrimitiveRenderer } from './primitives.js';
+import type { RenderTarget } from './render-target.js';
 
 const FRAME_BYTES = 544;
 const OBJECT_FLOATS = 72;
@@ -31,6 +32,34 @@ export interface RendererOptions extends PostOptions {
   samples?: 1 | 4;
   /** Screen-space ambient occlusion (GTAO). Default on. */
   ao?: boolean | AOOptions;
+}
+
+/** Everything sized to one view: the canvas, or a render target. Swapped in while that view is drawn. */
+interface Surface {
+  width: number;
+  height: number;
+  hdrTex: GPUTexture | null;
+  msaaTex: GPUTexture | null;
+  depthTex: GPUTexture | null;
+  sceneTex: GPUTexture | null;
+  sceneDepthTex: GPUTexture | null;
+  sizeGeneration: number;
+  frameBindGroup: GPUBindGroup | null;
+  frameKey: string;
+  ao: AmbientOcclusion;
+  post: PostProcess;
+}
+const SURFACE_KEYS = [
+  'width', 'height', 'hdrTex', 'msaaTex', 'depthTex', 'sceneTex', 'sceneDepthTex',
+  'sizeGeneration', 'frameBindGroup', 'frameKey', 'ao', 'post',
+] as const satisfies readonly (keyof Surface)[];
+
+interface TargetGPU {
+  surface: Surface;
+  /** The target's own texture (also `target.texture.gpu`). */
+  texture: GPUTexture;
+  /** Mip 0 of it, as the tone-mapped (LDR) or linear (HDR) picture is written. */
+  output: GPUTextureView;
 }
 
 interface MeshGPU {
@@ -101,6 +130,7 @@ export class Renderer {
   private groundPipeline: GPURenderPipeline;
   /** Lines and points. */
   private primitives: PrimitiveRenderer;
+  private targets = new Map<RenderTarget, TargetGPU>();
 
   static async create(options: RendererOptions): Promise<Renderer> {
     const device = await getDevice();
@@ -215,25 +245,105 @@ export class Renderer {
     this.height = h;
     this.canvas.width = w;
     this.canvas.height = h;
-    this.msaaTex?.destroy();
-    this.hdrTex?.destroy();
-    this.depthTex?.destroy();
-    this.hdrTex = this.device.createTexture({
-      size: [w, h], format: HDR_FORMAT, label: 'lucent hdr',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
-    });
-    // What glass sees through: a copy of the opaque scene, taken before transparent things are drawn.
-    this.sceneTex?.destroy();
-    this.sceneTex = this.device.createTexture({ size: [w, h], format: HDR_FORMAT, label: 'lucent scene colour', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    this.sceneDepthTex?.destroy();
-    this.sceneDepthTex = this.device.createTexture({ size: [w, h], format: 'depth32float', label: 'lucent scene depth', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    for (const t of [this.msaaTex, this.hdrTex, this.depthTex, this.sceneTex, this.sceneDepthTex]) t?.destroy();
+    Object.assign(this, this.viewTextures(w, h));
     this.sizeGeneration++;
-    this.msaaTex = this.samples > 1
-      ? this.device.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
-      : null;
-    this.depthTex = this.device.createTexture({ size: [w, h], format: DEPTH_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-    this.post.resize(this.hdrTex);
+    this.post.resize(this.hdrTex!);
     this.ao.resize(w, h);
+  }
+
+  /** The HDR, MSAA, depth and glass-copy textures for a view of this size. */
+  private viewTextures(w: number, h: number) {
+    return {
+      hdrTex: this.device.createTexture({
+        size: [w, h], format: HDR_FORMAT, label: 'lucent hdr',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+      }),
+      // What glass sees through: a copy of the opaque scene, taken before transparent things are drawn.
+      sceneTex: this.device.createTexture({ size: [w, h], format: HDR_FORMAT, label: 'lucent scene colour', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }),
+      sceneDepthTex: this.device.createTexture({ size: [w, h], format: 'depth32float', label: 'lucent scene depth', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }),
+      msaaTex: this.samples > 1
+        ? this.device.createTexture({ size: [w, h], format: HDR_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT })
+        : null,
+      depthTex: this.device.createTexture({ size: [w, h], format: DEPTH_FORMAT, sampleCount: this.samples, usage: GPUTextureUsage.RENDER_ATTACHMENT }),
+    };
+  }
+
+  // ---------------------------------------------------------------- render targets
+
+  /** Draw a render target before each frame (`app.renderTarget` does this for you). */
+  addRenderTarget(t: RenderTarget) {
+    if (this.targets.has(t)) return;
+    const { width: w, height: h } = t;
+    const textures = this.viewTextures(w, h);
+    const ao = new AmbientOcclusion(this.device, this, t.ao ? { radius: this.ao.radius, intensity: this.ao.intensity } : false);
+    ao.resize(w, h);
+    const post = new PostProcess(this.device, 'rgba8unorm', this.textures.black);
+    post.resize(textures.hdrTex);
+    // LDR: stored as sRGB and read back as linear colour; written through a plain view, as the
+    // composite pass already encodes sRGB. HDR: the linear picture as is.
+    const levels = t.mipmaps ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1;
+    const texture = this.device.createTexture({
+      size: [w, h], label: 'lucent render target', mipLevelCount: levels,
+      format: t.hdr ? HDR_FORMAT : 'rgba8unorm-srgb', viewFormats: t.hdr ? [] : ['rgba8unorm'],
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+    });
+    const output = texture.createView({ format: t.hdr ? HDR_FORMAT : 'rgba8unorm', baseMipLevel: 0, mipLevelCount: 1 });
+    t.texture.version++;
+    t.texture.gpu = { texture, version: t.texture.version, device: this.device };
+    t.owner = this;
+    this.targets.set(t, {
+      surface: { width: w, height: h, ...textures, sizeGeneration: 0, frameBindGroup: null, frameKey: '', ao, post },
+      texture, output,
+    });
+  }
+
+  /** Stop drawing a render target and free its GPU memory. */
+  removeRenderTarget(t: RenderTarget) {
+    const g = this.targets.get(t);
+    if (!g) return;
+    this.targets.delete(t);
+    const s = g.surface;
+    for (const tex of [s.hdrTex, s.msaaTex, s.depthTex, s.sceneTex, s.sceneDepthTex, g.texture]) tex?.destroy();
+    s.ao.dispose();
+    s.post.dispose();
+    // Materials showing it rebind (to black) on their next draw.
+    t.texture.gpu = null;
+    t.texture.version++;
+    if (t.owner === this) t.owner = null;
+  }
+
+  /** Swap a view's sized resources in (or back out). Rendering is synchronous, so the canvas's are back before anyone looks. */
+  private swapSurface(s: Surface) {
+    const self = this as unknown as Record<string, unknown>;
+    const other = s as unknown as Record<string, unknown>;
+    for (const k of SURFACE_KEYS) [self[k], other[k]] = [other[k], self[k]];
+  }
+
+  private renderTargets(scene: Scene, time: number) {
+    for (const [t, g] of this.targets) {
+      if (!t.enabled || t.frames++ % t.every !== 0) continue;
+      const s = t.scene ?? scene;
+      if (s !== scene) s.updateWorld();
+      if (t.prepare && !t.prepare()) continue;
+      // Same exposure and tone mapping as the main view; bloom, vignette and grain only with `post: true`.
+      const p = g.surface.post, m = this.post;
+      p.exposure = m.exposure;
+      p.toneMapping = m.toneMapping;
+      p.bloomEnabled = t.post && m.bloomEnabled;
+      p.bloomStrength = m.bloomStrength;
+      p.bloomRadius = m.bloomRadius;
+      p.vignette = t.post ? m.vignette : 0;
+      p.grain = t.post ? m.grain : 0;
+      const hidden = new Set(t.hide);
+      this.swapSurface(g.surface);
+      try {
+        this.renderView(s, t.camera, time, g.output, (n) => t.excludes(n, hidden), t.hdr ? g.texture : null);
+      } finally {
+        this.swapSurface(g.surface);
+      }
+      if (g.texture.mipLevelCount > 1) this.textures.generateMips(g.texture, g.texture.format, g.texture.mipLevelCount);
+    }
   }
 
   private ensureFrameBindGroup() {
@@ -283,6 +393,24 @@ export class Renderer {
   render(scene: Scene, camera: Camera, time = 0) {
     const t0 = performance.now();
     this.resize();
+    this.info.drawCalls = 0;
+    this.info.triangles = 0;
+    if (this.targets.size) {
+      // Render targets first (mirrors read the main camera's position).
+      scene.updateWorld();
+      if (!camera.parent) camera.updateWorld();
+      this.renderTargets(scene, time);
+    }
+    this.renderView(scene, camera, time, this.context.getCurrentTexture().createView(), null, null);
+    this.info.cpuMs = performance.now() - t0;
+  }
+
+  /**
+   * Draw one view and tone map it into `output`, or copy its linear HDR picture into `hdrOut`.
+   * `skip` leaves nodes out (render targets use it so a screen never draws itself).
+   */
+  private renderView(scene: Scene, camera: Camera, time: number, output: GPUTextureView, skip: ((n: Node) => boolean) | null, hdrOut: GPUTexture | null) {
+    const main = !skip;
     scene.updateWorld();
     if (!camera.parent) camera.updateWorld();
     camera.updateMatrices(this.width / this.height);
@@ -291,7 +419,7 @@ export class Renderer {
     const lights: AnyLight[] = [];
     const prims: Primitive[] = [];
     const visit = (n: Node) => {
-      if (!n.visible) return;
+      if (!n.visible || skip?.(n)) return;
       if (n instanceof Mesh) {
         n.beforeRender?.();
         meshes.push(n);
@@ -311,9 +439,7 @@ export class Renderer {
     const dpr = Math.min(window.devicePixelRatio || 1, this.pixelRatio);
     for (const p of prims) this.primitives.prepare(p, dpr);
 
-    const enc = this.device.createCommandEncoder({ label: 'lucent frame' });
-    this.info.drawCalls = 0;
-    this.info.triangles = 0;
+    const enc = this.device.createCommandEncoder({ label: main ? 'lucent frame' : 'lucent render target' });
 
     this.lights.encodeClusters(enc, this.frameBuffer);
 
@@ -405,7 +531,12 @@ export class Renderer {
     }
     pass.end();
 
-    if (this.post.sunRays > 0 && this.ao.depthTexture) {
+    if (hdrOut) {
+      enc.copyTextureToTexture({ texture: this.hdrTex! }, { texture: hdrOut }, [this.width, this.height]);
+      this.device.queue.submit([enc.finish()]);
+      return;
+    }
+    if (main && this.post.sunRays > 0 && this.ao.depthTexture) {
       // Where the sun is on screen, and whether it's in front of the camera.
       const sunLight = lights.find((l) => l instanceof DirectionalLight) as DirectionalLight | undefined;
       const dir = sunLight ? sunLight.direction : scene.environment.sunDirection;
@@ -418,16 +549,16 @@ export class Renderer {
       this.post.sun = { uv: cw > 0 ? [cx / cw * 0.5 + 0.5, 0.5 - cy / cw * 0.5] : [0.5, -1], facing: cw > 0 ? facing : 0, color: [col.r / m, col.g / m, col.b / m] };
       this.post.renderRays(enc, this.ao.depthTexture);
     }
-    if (this.post.dof.enabled && this.ao.depthTexture) {
+    if (main && this.post.dof.enabled && this.ao.depthTexture) {
       this.post.camera = { near: camera.near, far: camera.far, orthographic: camera.orthographic };
       this.post.renderDof(enc, this.ao.depthTexture);
     }
-    this.post.render(enc, this.context.getCurrentTexture().createView(), time, transparent);
+    this.post.render(enc, output, time, transparent);
     this.device.queue.submit([enc.finish()]);
+    if (!main) return;
     this.info.pipelines = this.pipelines.size + this.primitives.pipelineCount;
     this.info.lights = lights.length;
     this.info.shadowViews = this.lights.views.length;
-    this.info.cpuMs = performance.now() - t0;
   }
 
   /** Bounding sphere of a mesh (with its instances) in world space. */
@@ -551,7 +682,7 @@ export class Renderer {
     const orm = this.textures.get(std?.metalRoughnessMap ?? null, this.textures.white);
     const emissive = this.textures.get(std?.emissiveMap ?? null, this.textures.white);
     const sampler = this.textures.sampler(mat.map ?? std?.normalMap ?? null);
-    const key = `${mat.map?.id}:${mat.map?.version}|${std?.normalMap?.id}:${std?.normalMap?.version}|${std?.metalRoughnessMap?.id}|${std?.emissiveMap?.id}|${gpu.instanceCapacity}`;
+    const key = `${mat.map?.id}:${mat.map?.version}|${std?.normalMap?.id}:${std?.normalMap?.version}|${std?.metalRoughnessMap?.id}|${std?.emissiveMap?.id}:${std?.emissiveMap?.version}|${gpu.instanceCapacity}`;
     if (gpu.bindKey !== key || !gpu.bindGroup) {
       gpu.bindGroup = this.device.createBindGroup({
         layout: this.objectLayout,
@@ -693,6 +824,7 @@ export class Renderer {
   }
 
   dispose() {
+    for (const t of [...this.targets.keys()]) t.dispose();
     this.post.dispose();
     this.frameBuffer.destroy();
     this.lights.dispose();

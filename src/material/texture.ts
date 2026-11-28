@@ -53,6 +53,28 @@ export class Texture {
   }
 }
 
+/**
+ * A texture the renderer draws into (`app.renderTarget(...).texture`). Its pixels live only on the GPU;
+ * use it as `map` or `emissiveMap` like any other texture.
+ */
+export class RenderTexture extends Texture {
+  /** @internal called by `dispose()`: releases the render target that owns this texture. */
+  onDispose: (() => void) | null = null;
+
+  constructor(width: number, height: number, options: TextureOptions = {}) {
+    // No image: the size stands in for one. The renderer allocates and fills the GPU texture itself.
+    super({ width, height } as unknown as TextureSource, { wrap: 'clamp', ...options });
+  }
+
+  /** Nothing to upload: the renderer redraws it every frame. */
+  override needsUpdate() {}
+
+  /** Stops the render target that draws this texture and frees its GPU memory. */
+  override dispose() {
+    this.onDispose?.();
+  }
+}
+
 export async function loadTexture(url: string, options?: TextureOptions): Promise<Texture> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`[lucent] couldn't load texture ${url}: ${res.status}`);

@@ -17,9 +17,9 @@ ${STRUCTS}
 
 fn viewPoint(ndc: vec2f, z: f32) -> vec3f {
   // Point on the view ray through ndc at view depth z (positive). Orthographic (proj[3][3] = 1): rays are parallel.
-  let xy = ndc / vec2f(frame.proj[0][0], frame.proj[1][1]);
-  if (frame.proj[3][3] > 0.5) { return vec3f(xy, -z); }
-  return vec3f(xy, -1.0) * z;
+  // proj[2].xy is the off-centre shift of asymmetric perspective frustums (mirrors); zero for ordinary cameras.
+  if (frame.proj[3][3] > 0.5) { return vec3f(ndc / vec2f(frame.proj[0][0], frame.proj[1][1]), -z); }
+  return vec3f((ndc.x + frame.proj[2][0]) / frame.proj[0][0], (ndc.y + frame.proj[2][1]) / frame.proj[1][1], -1.0) * z;
 }
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {

@@ -47,3 +47,6 @@ export { wireframe, type WireframeOptions } from './geometry/wireframe.js';
 
 export const VERSION = '0.2.0';
 export { GltfClip, GltfMorph, type ClipPlayOptions, type GltfTrack, type GltfPath, type GltfInterpolation } from './loaders/gltf-anim.js';
+export { RenderTarget, type RenderTargetOptions } from './renderer/render-target.js';
+export { RenderTexture } from './material/texture.js';
+export { Mirror, MirrorCamera, type MirrorOptions } from './scene/mirror.js';
