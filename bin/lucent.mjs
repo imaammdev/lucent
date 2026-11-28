@@ -293,7 +293,25 @@ try {
           report.errors.push(`At ${t}s the camera has invalid numbers: position ${JSON.stringify(cam.position)}, target ${JSON.stringify(cam.target)}, fov ${cam.fov}. Something animating the camera returns NaN or undefined.`);
           continue;
         }
-        if (!Number.isFinite(info.coverage)) { report.errors.push(`At ${t}s some object has an invalid position, rotation or scale (NaN).`); continue; }
+        if (!Number.isFinite(info.coverage)) {
+          // Name the culprits: nodes whose own position/rotation/scale aren't finite numbers, with their path.
+          const bad = await page.evaluate(() => {
+            const out = [];
+            const fin = (v) => (typeof v === 'number' ? Number.isFinite(v) : Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)));
+            const label = (n) => `${n.constructor?.name || 'Node'}${n.name ? ` "${n.name}"` : ''}`;
+            const walk = (n, path) => {
+              const here = [...path, label(n)];
+              for (const k of ['position', 'rotation', 'scale']) {
+                if (n[k] !== undefined && !fin(n[k])) out.push(`${here.slice(1).join(' > ') || label(n)}: ${k} = ${JSON.stringify(n[k])}`);
+              }
+              for (const c of n.children || []) walk(c, here);
+            };
+            for (const a of window.__lucentApps || []) walk(a.scene, []);
+            return out.slice(0, 5);
+          });
+          report.errors.push(`At ${t}s some object has an invalid position, rotation or scale (NaN)${bad.length ? `:\n    ${bad.join('\n    ')}\n  Each must be numbers: position/rotation [x, y, z] (rotation in radians), scale a number or [x, y, z].` : '. Something animating a position, rotation or scale returns NaN or undefined.'}`);
+          continue;
+        }
         if (report.scene_info.meshes && !info.meshesInView) report.errors.push(`Nothing is in view at ${t}s: the camera at ${JSON.stringify(cam.position.map((v) => +v.toFixed(2)))} looking at ${JSON.stringify(cam.target.map((v) => +v.toFixed(2)))} sees none of the meshes (they span ${JSON.stringify(report.scene_info.bounds)}).`);
         else if (info.meshesInView && info.coverage < 0.004) report.warnings.push(`At ${t}s the objects in view are tiny (about ${(info.coverage * 100).toFixed(2)}% of the frame). Move the camera closer or make them bigger.`);
         else if (stats.brightness < 0.03) report.warnings.push(`Frame at ${t}s is almost black. Check lights, the environment, or that objects are in view.`);

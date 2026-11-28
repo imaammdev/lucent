@@ -333,6 +333,7 @@ export function treeGeometry(o: TreeOptions = {}): { wood: Geometry; leaves: Geo
 
 /** One tree: `app.add(tree({ kind: 'broadleaf', height: 9, position: [4, 0, -3] }))`. */
 export function tree(o: TreeOptions = {}): Group {
+  checkTurn('tree()', o.rotation);
   const g = treeGeometry(o), grp = new Group();
   grp.add(instanced({ geometry: g.wood, material: barkMaterial(g.birch), count: 1, each: () => ({}) }));
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
@@ -387,8 +388,16 @@ export function plantGeometry(o: PlantOptions = {}): { leaves: Geometry; card: C
   return { leaves: b.build(), card: 'broad' };
 }
 
+/** `rotation` on kit plants is a turn about the vertical axis; an [x, y, z] array would silently become NaN. */
+function checkTurn(what: string, rotation: unknown) {
+  if (rotation !== undefined && !(typeof rotation === 'number' && Number.isFinite(rotation))) {
+    throw new Error(`[lucent] ${what} rotation is one angle in radians (a turn around the vertical axis), got ${JSON.stringify(rotation)}. For [0, a, 0] pass a.`);
+  }
+}
+
 /** One plant: `app.add(plant({ kind: 'fern', size: 0.9, position: [1, 0, 2] }))`. */
 export function plant(o: PlantOptions = {}): Group {
+  checkTurn('plant()', o.rotation);
   const g = plantGeometry(o), grp = new Group();
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
   if (o.position) grp.position = o.position;
