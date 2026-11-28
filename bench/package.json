@@ -1,0 +1,13 @@
+{
+  "name": "lucent-agent-bench",
+  "private": true,
+  "type": "module",
+  "description": "Benchmark: how cheaply can an AI agent build 3D scenes with Lucent vs three.js?",
+  "scripts": {
+    "bench": "node run.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  }
+}
