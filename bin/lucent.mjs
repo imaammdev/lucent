@@ -13,6 +13,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Chrome flags that turn on WebGPU in headless mode. Vulkan is how Linux (and CI) gets a GPU; on macOS,
+// WebGPU runs on Metal and forcing Vulkan/ANGLE makes headless Chrome lose the device.
+const CHROME_GPU_ARGS = process.platform === 'darwin'
+  ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
+  : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'];
+
+/** An installed Chrome to use when --chrome isn't given; undefined falls back to Playwright's own browser. */
+function findChrome() {
+  return ['/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => existsSync(p));
+}
+
 const HELP = `Usage: lucent check <scene.ts|scene.js> [options]
        lucent render <scene.ts|scene.js> -o film.mp4 [options]
 
@@ -139,8 +150,8 @@ try {
 
   const report = { scene: o.file, ok: true, errors: [], warnings: [], frames: [], scene_info: null };
   const browser = await chromium.launch({
-    executablePath: o.chrome || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined),
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'],
+    executablePath: o.chrome || findChrome(),
+    args: CHROME_GPU_ARGS,
   });
   try {
     const page = await browser.newPage({ viewport: { width: o.size[0], height: o.size[1] }, deviceScaleFactor: 1 });
@@ -554,8 +565,8 @@ try {
   });
   await server.listen();
   const browser = await chromium.launch({
-    executablePath: o.chrome || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined),
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=vulkan'],
+    executablePath: o.chrome || findChrome(),
+    args: CHROME_GPU_ARGS,
   });
   const errors = [];
   let ok = false;
