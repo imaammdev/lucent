@@ -15,6 +15,8 @@ import { PostProcess, type PostOptions } from './post.js';
 import { getProgram } from './programs.js';
 import { BACKGROUND_SHADER, CLUSTER, GROUND_SHADER } from './wgsl.js';
 import { AmbientOcclusion, type AOOptions } from './ao.js';
+import { Primitive } from '../scene/primitives.js';
+import { PrimitiveRenderer } from './primitives.js';
 
 const FRAME_BYTES = 544;
 const OBJECT_FLOATS = 72;
@@ -97,6 +99,8 @@ export class Renderer {
   private sizeGeneration = 0;
   private backgroundPipeline: GPURenderPipeline;
   private groundPipeline: GPURenderPipeline;
+  /** Lines and points. */
+  private primitives: PrimitiveRenderer;
 
   static async create(options: RendererOptions): Promise<Renderer> {
     const device = await getDevice();
@@ -198,6 +202,7 @@ export class Renderer {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
       multisample: { count: this.samples },
     });
+    this.primitives = new PrimitiveRenderer(device, this.frameLayout, this.textures, { color: HDR_FORMAT, depth: DEPTH_FORMAT, samples: this.samples }, (code, label) => this.module(code, label));
   }
 
   /** Match the canvas's CSS size. Called every frame; cheap when nothing changed. */
@@ -284,12 +289,14 @@ export class Renderer {
 
     const meshes: Mesh[] = [];
     const lights: AnyLight[] = [];
+    const prims: Primitive[] = [];
     const visit = (n: Node) => {
       if (!n.visible) return;
       if (n instanceof Mesh) {
         n.beforeRender?.();
         meshes.push(n);
       }
+      else if (n instanceof Primitive) prims.push(n);
       else if (n instanceof Light && n.intensity > 0) lights.push(n as AnyLight);
       for (const c of n.children) visit(c);
     };
@@ -301,6 +308,8 @@ export class Renderer {
     this.ensureFrameBindGroup();
     this.writeFrame(scene, camera, time);
     for (const m of meshes) this.prepareMesh(m);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.pixelRatio);
+    for (const p of prims) this.primitives.prepare(p, dpr);
 
     const enc = this.device.createCommandEncoder({ label: 'lucent frame' });
     this.info.drawCalls = 0;
@@ -342,6 +351,10 @@ export class Renderer {
     }
     opaque.sort((a, b) => a.renderOrder - b.renderOrder || a.material.id - b.material.id);
     blended.sort((a, b) => a.m.renderOrder - b.m.renderOrder || b.d - a.d);
+    // Lines and points: opaque ones right after opaque meshes, blended ones last, back to front.
+    const primDepth = (p: Primitive) => v3.distance(m4.transformPoint(p.worldMatrix, p.boundingSphere.center), viewPos);
+    const solidPrims = prims.filter((p) => !p.blended).sort((a, b) => a.renderOrder - b.renderOrder);
+    const blendedPrims = prims.filter((p) => p.blended).map((p) => ({ p, d: primDepth(p) })).sort((a, b) => a.p.renderOrder - b.p.renderOrder || b.d - a.d);
 
     // Depth + normal prepass and GTAO.
     const wetGround = scene.ground.enabled && (scene.ground.wet >= 0 ? scene.ground.wet : scene.environment.wet) > 0;
@@ -369,6 +382,7 @@ export class Renderer {
       pass.draw(3);
     }
     for (const m of opaque) this.draw(pass, m, false);
+    for (const p of solidPrims) if (this.primitives.draw(pass, p)) this.info.drawCalls++;
     if (scene.ground.enabled && !wetGround) {
       pass.setPipeline(this.groundPipeline);
       pass.setBindGroup(0, this.frameBindGroup!);
@@ -385,6 +399,10 @@ export class Renderer {
       }
     }
     for (const { m } of blended) this.draw(pass, m, false);
+    if (blendedPrims.length) {
+      pass.setBindGroup(0, this.frameBindGroup!);
+      for (const { p } of blendedPrims) if (this.primitives.draw(pass, p)) this.info.drawCalls++;
+    }
     pass.end();
 
     if (this.post.sunRays > 0 && this.ao.depthTexture) {
@@ -406,7 +424,7 @@ export class Renderer {
     }
     this.post.render(enc, this.context.getCurrentTexture().createView(), time, transparent);
     this.device.queue.submit([enc.finish()]);
-    this.info.pipelines = this.pipelines.size;
+    this.info.pipelines = this.pipelines.size + this.primitives.pipelineCount;
     this.info.lights = lights.length;
     this.info.shadowViews = this.lights.views.length;
     this.info.cpuMs = performance.now() - t0;

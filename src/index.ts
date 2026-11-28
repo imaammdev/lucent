@@ -40,5 +40,8 @@ export { model, Model, Joint, type Blueprint, type PartSpec, type JointSpec, typ
 export { loadGLTF, parseGLTF, fitToGround, type GltfResult } from './loaders/gltf.js';
 export { loadHDR, parseHDR, type HDRImage } from './loaders/hdr.js';
 export type { AOOptions } from './renderer/ao.js';
+export { lines, points, type LinesProps, type PointsProps, type DashOptions } from './dsl.js';
+export { Lines, Points, Primitive, type LinePoints, type PointPositions, type PrimitiveBlending } from './scene/primitives.js';
+export { wireframe, type WireframeOptions } from './geometry/wireframe.js';
 
 export const VERSION = '0.2.0';
