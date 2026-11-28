@@ -18,6 +18,7 @@ import { AmbientOcclusion, type AOOptions } from './ao.js';
 import { Primitive } from '../scene/primitives.js';
 import { PrimitiveRenderer } from './primitives.js';
 import type { RenderTarget } from './render-target.js';
+import { SkinningPass } from './skinning.js';
 
 const FRAME_BYTES = 544;
 const OBJECT_FLOATS = 72;
@@ -79,6 +80,8 @@ export interface RenderInfo {
   envBakes: number;
   /** CPU time spent in render(), ms. */
   cpuMs: number;
+  /** Skinned/morphed meshes re-deformed on the GPU in the last frame. */
+  skinned: number;
 }
 
 /**
@@ -96,7 +99,13 @@ export class Renderer {
   readonly ao: AmbientOcclusion;
   pixelRatio: number;
   readonly samples: 1 | 4;
-  info: RenderInfo = { drawCalls: 0, triangles: 0, pipelines: 0, lights: 0, shadowViews: 0, envBakes: 0, cpuMs: 0 };
+  /**
+   * Deform skinned and morphing meshes in a GPU compute pass (default), only on frames where their bones or
+   * morph weights moved. `false` skins on the CPU instead (slower; mainly for comparing the two).
+   */
+  gpuSkinning = true;
+  private skinning: SkinningPass;
+  info: RenderInfo = { drawCalls: 0, triangles: 0, pipelines: 0, lights: 0, shadowViews: 0, envBakes: 0, cpuMs: 0, skinned: 0 };
 
   width = 0;
   height = 0;
@@ -232,6 +241,7 @@ export class Renderer {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: 'less' },
       multisample: { count: this.samples },
     });
+    this.skinning = new SkinningPass(device);
     this.primitives = new PrimitiveRenderer(device, this.frameLayout, this.textures, { color: HDR_FORMAT, depth: DEPTH_FORMAT, samples: this.samples }, (code, label) => this.module(code, label));
   }
 
@@ -395,6 +405,7 @@ export class Renderer {
     this.resize();
     this.info.drawCalls = 0;
     this.info.triangles = 0;
+    this.info.skinned = 0;
     if (this.targets.size) {
       // Render targets first (mirrors read the main camera's position).
       scene.updateWorld();
@@ -421,6 +432,7 @@ export class Renderer {
     const visit = (n: Node) => {
       if (!n.visible || skip?.(n)) return;
       if (n instanceof Mesh) {
+        if (n.skin) n.skin.gpu = this.gpuSkinning;
         n.beforeRender?.();
         meshes.push(n);
       }
@@ -440,6 +452,10 @@ export class Renderer {
     for (const p of prims) this.primitives.prepare(p, dpr);
 
     const enc = this.device.createCommandEncoder({ label: main ? 'lucent frame' : 'lucent render target' });
+
+    // Skins first: every pass below draws the deformed vertex buffers.
+    this.skinning.encode(enc, meshes);
+    this.info.skinned += this.skinning.dispatches;
 
     this.lights.encodeClusters(enc, this.frameBuffer);
 
@@ -632,7 +648,13 @@ export class Renderer {
 
   // ---------------------------------------------------------------- objects
 
-  private uploadGeometry(g: Geometry) {
+  /** `storage`: the vertex buffer is also written by the skinning compute pass. */
+  private uploadGeometry(g: Geometry, storage = false) {
+    if (g.gpu && g.gpu.device === this.device && storage && !g.gpu.storage) {
+      g.gpu.vertex.destroy();
+      g.gpu.index.destroy();
+      g.gpu = null;
+    }
     if (g.gpu && g.gpu.device === this.device) {
       if ((g.gpu.version ?? 0) !== g.version) {
         this.device.queue.writeBuffer(g.gpu.vertex, 0, g.interleaved());
@@ -641,7 +663,7 @@ export class Renderer {
       return g.gpu;
     }
     const data = g.interleaved();
-    const vertex = this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const vertex = this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | (storage ? GPUBufferUsage.STORAGE : 0) });
     this.device.queue.writeBuffer(vertex, 0, data);
     const idx = g.indices;
     const bytes = Math.ceil(idx.byteLength / 4) * 4;
@@ -652,12 +674,12 @@ export class Renderer {
       padded.set(idx as Uint16Array);
       this.device.queue.writeBuffer(index, 0, padded);
     }
-    g.gpu = { vertex, index, format: idx instanceof Uint32Array ? 'uint32' : 'uint16', device: this.device, version: g.version };
+    g.gpu = { vertex, index, format: idx instanceof Uint32Array ? 'uint32' : 'uint16', device: this.device, version: g.version, storage };
     return g.gpu;
   }
 
   private prepareMesh(m: Mesh) {
-    this.uploadGeometry(m.geometry);
+    this.uploadGeometry(m.geometry, SkinningPass.uses(m));
     let gpu = m.gpu as MeshGPU | null;
     if (!gpu) {
       gpu = {

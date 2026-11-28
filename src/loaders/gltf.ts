@@ -7,7 +7,7 @@ import { quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
 import { Group, Node } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
-import { skinVertices } from '../scene/skin.js';
+import { Skin } from '../scene/skin.js';
 import { GltfAnimator, GltfClip, GltfMorph, type ClipPlayOptions, type GltfInterpolation, type GltfPath, type GltfTrack } from './gltf-anim.js';
 import type { DecoderOptions } from './decoders.js';
 import { COMPRESSION_EXTENSIONS, decodeCompressedGltf, meshoptFallbackBuffer } from './gltf-compression.js';
@@ -361,7 +361,7 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href, opti
     morphOf.set(d.node, new GltfMorph(nodeObjects[d.node], names, nodeDef.weights ?? meshDef.weights ?? []));
   }
 
-  // ---- skins and morphs deform on the CPU before each draw, like model() skins ----
+  // ---- skins and morphs: deformed before each draw (on the GPU when the renderer can), like model() skins ----
   for (const d of deformables) {
     const skinDef = d.joints ? json.skins?.[json.nodes![d.node].skin!] : undefined;
     const joints = skinDef ? skinDef.joints.map((j) => nodeObjects[j]) : [];
@@ -374,54 +374,24 @@ export async function parseGLTF(data: ArrayBuffer, baseUrl = location.href, opti
     if (!skin && !morph) continue;
     const ibm = skin?.inverseBindMatrices !== undefined ? (readAccessor(skin.inverseBindMatrices) as Float32Array) : null;
     const J = skin ? joints.length : 0;
-    const M = new Float32Array(J * 16), lastM = new Float32Array(J * 16).fill(NaN);
-    const lastW = morph ? morph.weights.map(() => NaN) : [];
-    const geo = d.mesh.geometry, n = geo.vertexCount;
-    const P = morph ? new Float32Array(n * 3) : d.restP, N = morph ? new Float32Array(n * 3) : d.restN;
-    const inv = m4.create(), tmp = m4.create(), cur = m4.create(), id = m4.create();
-    d.mesh.beforeRender = () => {
-      let changed = false;
-      if (skin) {
-        if (!m4.invert(inv, d.mesh.worldMatrix)) return;
-        // Joint matrices in the mesh's frame (a glTF skinned mesh ignores its own node's transform).
+    const inv = m4.create(), cur = m4.create(), id = m4.create();
+    const deformer = new Skin({
+      geometry: d.mesh.geometry, restPositions: d.restP, restNormals: d.restN, computedNormals: d.computedNormals,
+      jointCount: J, joints: skin ? d.joints : null, weights: skin ? d.weights : null,
+      // Joint matrices in the mesh's frame (a glTF skinned mesh ignores its own node's transform).
+      pose: (M) => {
+        if (!m4.invert(inv, d.mesh.worldMatrix)) return false;
         for (let j = 0; j < J; j++) {
           m4.multiply(cur, inv, joints[j].worldMatrix);
-          m4.multiply(tmp, cur, ibm ? ibm.subarray(j * 16, j * 16 + 16) : id);
-          for (let k = 0; k < 16; k++) {
-            const v = tmp[k];
-            if (lastM[j * 16 + k] !== v) { changed = true; lastM[j * 16 + k] = v; }
-            M[j * 16 + k] = v;
-          }
+          m4.multiply(M.subarray(j * 16, j * 16 + 16), cur, ibm ? ibm.subarray(j * 16, j * 16 + 16) : id);
         }
-      }
-      if (morph) {
-        for (let t = 0; t < lastW.length; t++) if (lastW[t] !== morph.weights[t]) { changed = true; lastW[t] = morph.weights[t]; }
-      }
-      if (!changed) return;
-      if (morph) {
-        P.set(d.restP); N.set(d.restN);
-        let anyN = false;
-        d.targets.forEach((t, k) => {
-          const w = morph.weights[k] ?? 0;
-          if (!w) return;
-          if (t.p) for (let i = 0; i < P.length; i++) P[i] += w * t.p[i];
-          if (t.n) { anyN = true; for (let i = 0; i < N.length; i++) N[i] += w * t.n[i]; }
-        });
-        if (d.computedNormals) N.set(computeNormals(P, geo.indices));
-        else if (anyN && !skin) {
-          for (let i = 0; i < N.length; i += 3) {
-            const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1;
-            N[i] /= l; N[i + 1] /= l; N[i + 2] /= l;
-          }
-        }
-      }
-      if (skin) skinVertices(geo, P, N, d.joints!, d.weights!, M);
-      else {
-        geo.positions.set(P);
-        geo.normals.set(N);
-        geo.changed();
-      }
-    };
+        return true;
+      },
+      targets: morph ? d.targets : [],
+      morphWeights: morph ? () => morph.weights : undefined,
+    });
+    d.mesh.skin = deformer;
+    d.mesh.beforeRender = () => deformer.update();
   }
 
   // ---- animations ----
@@ -483,6 +453,7 @@ export function fitToGround<T extends Node>(node: T, size = 2): T {
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   node.traverse((n) => {
     if (!(n instanceof Mesh)) return;
+    n.skin?.syncCPU();
     const p = n.geometry.positions;
     for (let i = 0; i < p.length; i += 3) {
       const w = m4.transformPoint(n.worldMatrix, [p[i], p[i + 1], p[i + 2]]);

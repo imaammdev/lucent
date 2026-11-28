@@ -54,6 +54,7 @@ function intersectLocal(ray: Ray, world: Float32Array, m: Mesh): { t: number; po
   const o = m4.transformPoint(inv, ray.origin);
   const d = m4.transformDirection(inv, ray.direction);
   const g = m.geometry;
+  m.skin?.syncCPU(); // skinned on the GPU: bring the CPU copy to the drawn pose
   if (!raySphere({ origin: o, direction: v3.normalize(d) }, g.boundingSphere.center, g.boundingSphere.radius)) return null;
   let best = Infinity;
   const idx = g.indices;
