@@ -98,6 +98,8 @@ Lights (all optional; positions in metres; intensity is physical-ish, try 5–50
 
 Models: `const { scene } = await loadGLTF('/model.glb'); fitToGround(scene, 2); app.add(scene)`.
 
+Compressed models and textures load the same way. Meshopt (`EXT_meshopt_compression`, what gltfpack makes) and quantized attributes (`KHR_mesh_quantization`, `KHR_texture_transform`) are decoded in TypeScript, nothing to fetch. Draco meshes and KTX2/Basis textures (`KHR_texture_basisu`) need the official WASM decoders, which Lucent fetches on first use from jsDelivr (pinned versions) and runs in a Web Worker. To self-host them (offline, strict CSP), copy draco's `draco_wasm_wrapper.js` + `draco_decoder.wasm` and basis_universal's `basis_transcoder.js` + `basis_transcoder.wasm` into folders and call `setDecoders({ draco: { decoderPath: '/decoders/draco/' }, ktx2: { transcoderPath: '/decoders/basis/' } })` once, or pass the same `{ draco, ktx2 }` as `loadGLTF(url, options)`. KTX2 is transcoded to a compressed format the GPU has (ASTC, BC7 or ETC2; RGBA8 otherwise) with the file's mip levels. A loose `.ktx2` texture: `standard({ map: await loadKTX2('/wood.ktx2') })` (`{ srgb: false }` for normal and roughness maps). A model that needs an extension Lucent lacks fails with an error naming it.
+
 How the scene graph behaves:
 - Children follow their parent: meshes and lights (a `pointLight` inside a moving `group` moves with it).
 - Clicks and hovers (`onClick`, `onPointerEnter`, …) work on meshes anywhere in the tree, at their current animated positions. The handler gets `{ object, point, distance, instance, event }`.
