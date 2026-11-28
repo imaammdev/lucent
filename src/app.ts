@@ -19,6 +19,7 @@ import { RenderTarget, type RenderTargetOptions } from './renderer/render-target
 import { Mirror, type MirrorOptions } from './scene/mirror.js';
 import { checkOptions } from './options.js';
 import { KEYS } from './option-keys.js';
+import { Highlight, type HighlightOptions } from './scene/highlight.js';
 
 export interface SunOptions {
   intensity?: number;
@@ -61,6 +62,7 @@ export interface AppOptions extends PostOptions {
   /** Orbit controls. Default true. */
   controls?: boolean | OrbitOptions;
   pixelRatio?: number;
+  /** MSAA samples: 4 (on) or 1 (off). Default 4 with `antialias: 'msaa'`, 1 with the other modes. */
   samples?: 1 | 4;
   /** Stop rendering while the canvas is scrolled out of view. Default true. */
   pauseWhenHidden?: boolean;
@@ -236,6 +238,17 @@ export class App {
     const m = new Mirror({ ...options, camera: options.camera ?? this.camera, scene: options.scene ?? this.scene });
     this.renderer.addRenderTarget(m.target);
     return m;
+  }
+
+  /**
+   * A selection outline around chosen objects (screen-space, like three.js OutlinePass), drawn on top of the
+   * picture with a fainter line where they're hidden behind something. Not the cartoon ink outline of `model()`.
+   * `const hl = app.highlight({ color: '#ffb000', width: 3 }); hl.select(box)`; `hl.clear()`; `hl.dispose()`.
+   */
+  highlight(options: HighlightOptions = {}): Highlight {
+    const h = new Highlight(options);
+    this.renderer.addHighlight(h);
+    return h;
   }
 
   /** The nearest mesh under a point in client (CSS) pixels. */

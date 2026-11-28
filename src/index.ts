@@ -28,6 +28,8 @@ export { raycast, rayFromCamera, type Ray, type Hit } from './scene/raycast.js';
 export { Renderer, type RendererOptions, type RenderInfo } from './renderer/renderer.js';
 export { getDevice, isWebGPUSupported, WebGPUUnsupportedError } from './renderer/device.js';
 export type { PostOptions, ToneMapping } from './renderer/post.js';
+export type { Antialias, PostAntialias } from './renderer/aa.js';
+export { Highlight, type HighlightOptions } from './scene/highlight.js';
 
 export { OrbitControls, type OrbitOptions } from './controls/orbit.js';
 export * from './anim/index.js';

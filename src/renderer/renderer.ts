@@ -19,6 +19,9 @@ import { Primitive } from '../scene/primitives.js';
 import { PrimitiveRenderer } from './primitives.js';
 import type { RenderTarget } from './render-target.js';
 import { SkinningPass } from './skinning.js';
+import { resolveAntialias } from './aa.js';
+import type { Highlight } from '../scene/highlight.js';
+import { HighlightRenderer, HIGHLIGHT_MASK_FORMAT, HIGHLIGHT_MASK_SHADER } from './highlight.js';
 
 const FRAME_BYTES = 544;
 const OBJECT_FLOATS = 72;
@@ -29,7 +32,7 @@ export interface RendererOptions extends PostOptions {
   canvas: HTMLCanvasElement;
   /** Cap on devicePixelRatio. Default 2. */
   pixelRatio?: number;
-  /** 4 = MSAA on (default), 1 = off. */
+  /** 4 = MSAA on, 1 = off. Default 4 with `antialias: 'msaa'` (the default), else 1. */
   samples?: 1 | 4;
   /** Screen-space ambient occlusion (GTAO). Default on. */
   ao?: boolean | AOOptions;
@@ -140,6 +143,9 @@ export class Renderer {
   /** Lines and points. */
   private primitives: PrimitiveRenderer;
   private targets = new Map<RenderTarget, TargetGPU>();
+  /** Selection highlights (`app.highlight`). */
+  private highlights = new Set<Highlight>();
+  private highlighter: HighlightRenderer | null = null;
 
   static async create(options: RendererOptions): Promise<Renderer> {
     const device = await getDevice();
@@ -149,7 +155,8 @@ export class Renderer {
   constructor(readonly device: GPUDevice, options: RendererOptions) {
     this.canvas = options.canvas;
     this.pixelRatio = options.pixelRatio ?? 2;
-    this.samples = options.samples ?? 4;
+    const aa = resolveAntialias(options);
+    this.samples = aa.samples;
     const ctx = this.canvas.getContext('webgpu');
     if (!ctx) throw new Error('[lucent] could not get a WebGPU context for the canvas');
     this.context = ctx;
@@ -159,6 +166,7 @@ export class Renderer {
     this.textures = new TextureCache(device);
     this.post = new PostProcess(device, this.format, this.textures.black);
     this.post.configure(options);
+    this.post.antialias = aa.post;
     this.ibl = new IBL(device);
     this.lights = new LightSystem(device);
 
@@ -345,6 +353,7 @@ export class Renderer {
       p.bloomRadius = m.bloomRadius;
       p.vignette = t.post ? m.vignette : 0;
       p.grain = t.post ? m.grain : 0;
+      p.antialias = m.antialias;
       const hidden = new Set(t.hide);
       this.swapSurface(g.surface);
       try {
@@ -354,6 +363,19 @@ export class Renderer {
       }
       if (g.texture.mipLevelCount > 1) this.textures.generateMips(g.texture, g.texture.format, g.texture.mipLevelCount);
     }
+  }
+
+  // ---------------------------------------------------------------- highlights
+
+  /** Draw a selection highlight (`app.highlight` does this for you). */
+  addHighlight(h: Highlight) {
+    this.highlights.add(h);
+    h.owner = this;
+  }
+
+  removeHighlight(h: Highlight) {
+    this.highlights.delete(h);
+    if (h.owner === this) h.owner = null;
   }
 
   private ensureFrameBindGroup() {
@@ -498,13 +520,16 @@ export class Renderer {
     const solidPrims = prims.filter((p) => !p.blended).sort((a, b) => a.renderOrder - b.renderOrder);
     const blendedPrims = prims.filter((p) => p.blended).map((p) => ({ p, d: primDepth(p) })).sort((a, b) => a.p.renderOrder - b.p.renderOrder || b.d - a.d);
 
+    const transparent = scene.background === 'transparent';
+    // Selection highlights in this view, with the meshes they outline.
+    const lit = [...this.highlights].filter((h) => h.active && (main || h.renderTargets) && !hdrOut)
+      .map((h) => ({ h, meshes: h.collect(meshes) })).filter((x) => x.meshes.length);
     // Depth + normal prepass and GTAO.
     const wetGround = scene.ground.enabled && (scene.ground.wet >= 0 ? scene.ground.wet : scene.environment.wet) > 0;
-    if (this.ao.enabled || this.post.dof.enabled || this.post.sunRays > 0 || wetGround) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
+    if (this.ao.enabled || this.post.dof.enabled || this.post.sunRays > 0 || wetGround || lit.length) this.ao.render(enc, opaque, scene.ground.enabled, (pass, m) => this.draw(pass, m, false, true));
     // Wet ground traces reflections through depth: give it a copy it can read while the main pass draws.
     if (wetGround && this.ao.depthTexture) enc.copyTextureToTexture({ texture: this.ao.depthTexture }, { texture: this.sceneDepthTex! }, [this.width, this.height]);
 
-    const transparent = scene.background === 'transparent';
     // Glass that transmits needs the finished opaque picture: end the pass there, copy it, and carry on.
     // Wet ground mirrors the scene, so it's drawn after the copy too.
     const refracts = wetGround || blended.some(({ m }) => m.material instanceof StandardMaterial && m.material.transmission > 0);
@@ -569,7 +594,17 @@ export class Renderer {
       this.post.camera = { near: camera.near, far: camera.far, orthographic: camera.orthographic };
       this.post.renderDof(enc, this.ao.depthTexture);
     }
-    this.post.render(enc, output, time, transparent);
+    const depth = this.ao.depthTexture;
+    const overlay = lit.length && depth
+      ? (e: GPUCommandEncoder, ldr: GPUTextureView) => {
+        this.highlighter ??= new HighlightRenderer(this.device);
+        this.highlighter.render(e, ldr, this.width, this.height, depth, lit, time, main ? dpr : 1, (pass, m, kind) => {
+          pass.setBindGroup(0, this.frameBindGroup!);
+          this.draw(pass, m, false, false, kind);
+        });
+      }
+      : null;
+    this.post.render(enc, output, time, transparent, overlay);
     this.device.queue.submit([enc.finish()]);
     if (!main) return;
     this.info.pipelines = this.pipelines.size + this.primitives.pipelineCount;
@@ -758,12 +793,12 @@ export class Renderer {
     return mod;
   }
 
-  /** Pipelines: main pass, shadow (depth only), or prepass (depth + view normal). */
-  private pipeline(mat: Material, shadow: boolean, prepass = false): GPURenderPipeline {
+  /** Pipelines: main pass, shadow (depth only), prepass (depth + view normal), or a highlight mask. */
+  private pipeline(mat: Material, shadow: boolean, prepass = false, mask?: 'any' | 'visible'): GPURenderPipeline {
     const program = getProgram(mat);
     const depthWrite = mat.depthWrite ?? !mat.transparent;
     const cull: GPUCullMode = mat.side === 'double' ? 'none' : mat.side === 'back' ? 'front' : 'back';
-    const kind = shadow ? 'S' : prepass ? 'P' : 'M';
+    const kind = mask ? `H${mask}` : shadow ? 'S' : prepass ? 'P' : 'M';
     const key = `${kind}|${cull}|${mat.transparent ? mat.blending : 'opaque'}|${depthWrite}|${program.code}`;
     let p = this.pipelines.get(key);
     if (p) return p;
@@ -781,7 +816,24 @@ export class Renderer {
         ],
       }],
     };
-    if (shadow) {
+    if (mask) {
+      // The material's own vertex stage, so skins, instances and displacement match the prepass depth exactly.
+      const visible = mask === 'visible';
+      p = this.device.createRenderPipeline({
+        label: `lucent highlight mask (${mask})`,
+        layout: this.mainLayout,
+        vertex,
+        fragment: {
+          module: this.module(HIGHLIGHT_MASK_SHADER, 'lucent highlight mask'), entryPoint: 'fs_mask',
+          targets: [{ format: HIGHLIGHT_MASK_FORMAT, writeMask: visible ? GPUColorWrite.RED : GPUColorWrite.GREEN }],
+        },
+        primitive: { topology: 'triangle-list', cullMode: cull },
+        depthStencil: {
+          format: 'depth32float', depthWriteEnabled: false, depthCompare: visible ? 'less-equal' : 'always',
+          depthBias: visible ? -16 : 0, depthBiasSlopeScale: visible ? -0.5 : 0,
+        },
+      });
+    } else if (shadow) {
       p = this.device.createRenderPipeline({
         label: 'lucent shadow',
         layout: this.shadowLayout,
@@ -823,10 +875,10 @@ export class Renderer {
     return p;
   }
 
-  private draw(pass: GPURenderPassEncoder, m: Mesh, shadow: boolean, prepass = false) {
+  private draw(pass: GPURenderPassEncoder, m: Mesh, shadow: boolean, prepass = false, mask?: 'any' | 'visible') {
     const gpu = m.gpu as MeshGPU;
     const g = m.geometry.gpu!;
-    pass.setPipeline(this.pipeline(m.material, shadow, prepass));
+    pass.setPipeline(this.pipeline(m.material, shadow, prepass, mask));
     if (prepass) pass.setBindGroup(0, this.frameBindGroup!);
     pass.setBindGroup(1, gpu.bindGroup!);
     pass.setVertexBuffer(0, g.vertex);
@@ -854,6 +906,8 @@ export class Renderer {
     this.lights.dispose();
     this.ibl.dispose();
     this.ao.dispose();
+    this.highlighter?.dispose();
+    for (const h of [...this.highlights]) this.removeHighlight(h);
     this.msaaTex?.destroy();
     this.hdrTex?.destroy();
     this.depthTex?.destroy();

@@ -34,7 +34,7 @@ export const KEYS = {
     'specularIntensity', 'flatShading', 'transmission', 'ior', 'thickness'])),
   tween: optionSet('tween()', keysOf<TweenOptions>()(['start', 'duration', 'ease', 'loop'])),
   keyframes: optionSet('keyframes()', keysOf<KeyframeOptions>()(['ease', 'loop', 'delay'])),
-  app: optionSet('createApp()', keysOf<AppOptions>()(['exposure', 'toneMapping', 'bloom', 'vignette', 'grain', 'sunRays', 'environment', 'ao',
+  app: optionSet('createApp()', keysOf<AppOptions>()(['exposure', 'toneMapping', 'antialias', 'bloom', 'vignette', 'grain', 'sunRays', 'environment', 'ao',
     'background', 'backgroundBlur', 'ground', 'fog', 'clouds', 'sun', 'camera', 'controls', 'pixelRatio', 'samples', 'pauseWhenHidden', 'fallback', 'autoplay'])),
   camera: optionSet('createApp() camera', keysOf<NonNullable<AppOptions['camera']>>()(['position', 'target', 'fov', 'orthographic', 'height', 'isometric'])),
   appSun: optionSet('createApp() sun', keysOf<SunOptions>()(['intensity', 'color', 'temperature', 'direction', 'angle', 'mapSize', 'cascades', 'castShadow'])),

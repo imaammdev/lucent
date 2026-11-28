@@ -98,7 +98,7 @@ c.drive(road, { time: app.time, speed: 14 })   // wheels roll and steer, body le
 | Shadows | PCSS (contact-hardening) for every light type; cascaded, texel-snapped sun shadows; cube shadows for point lights; area-light shadows |
 | AO | GTAO on a depth/normal prepass, applied to indirect light only, with specular occlusion |
 | Materials | PBR metallic-roughness + clearcoat with multiple-scattering compensation and specular AA, unlit, ready-made `looks`, base/normal/ORM/emissive maps |
-| Post | Physically based bloom, PBR Neutral / AgX / ACES tone mapping, vignette, grain |
+| Post | Physically based bloom, PBR Neutral / AgX / ACES tone mapping, vignette, grain; MSAA, SMAA 1x or FXAA 3.11 anti-aliasing; selection outlines (`app.highlight`) |
 | Scene | Node graph, declarative factories, instancing, ray-cast pointer events, orbit controls |
 | Geometry | roundedBox, box, sphere, icosphere, plane, cylinder/cone, torus, torusKnot |
 | Loaders | glTF 2.0 / GLB (meshes, hierarchy, PBR textures, skins, morph targets, animation clips with crossfades); Draco, meshopt, quantized meshes, KTX2/Basis textures |

@@ -34,13 +34,20 @@ fn lc_fromPixels(p: vec2f, c: vec4f) -> vec4f {
 }
 /** Set per pipeline: 1 when the target is multisampled (alpha-to-coverage on). */
 override lc_msaa: f32 = 1.0;
-/** Opaque: coverage drives alpha-to-coverage (or a cut without MSAA). Blended: real alpha. */
-fn lc_primOut(col0: vec3f, alpha: f32, cover: f32, P: vec3f) -> vec4f {
+/**
+ * Opaque: coverage drives alpha-to-coverage, or without MSAA a cut at half coverage (FXAA/SMAA then smooth the
+ * edge like any other). \`fade\` thins sub-pixel lines and points; without MSAA they keep a 1 px core instead
+ * of fading, so they don't break up or vanish. Blended: real alpha.
+ */
+fn lc_primOut(col0: vec3f, alpha: f32, cover: f32, fade: f32, P: vec3f) -> vec4f {
   var col = col0;
   if (prim.params2.y > 0.5) { col = lc_fog(col, P); }
-  if (prim.params2.z > 0.5) { return vec4f(col, alpha * cover); }
-  if (lc_msaa < 0.5 && cover < 0.5) { discard; }
-  return vec4f(col, cover);
+  if (prim.params2.z > 0.5) { return vec4f(col, alpha * cover * fade); }
+  if (lc_msaa < 0.5) {
+    if (cover < 0.5) { discard; }
+    return vec4f(col, 1.0);
+  }
+  return vec4f(col, cover * fade);
 }
 `;
 
@@ -111,8 +118,9 @@ fn lc_halfWidth(w: f32) -> f32 {
   let r = mix(in.rw.x, in.rw.y, t);
   let dist = distance(p, a + ab * t);
   // Lines thinner than a pixel stay a pixel wide and fade instead of breaking up.
-  let cover = clamp(max(r, 0.5) - dist + 0.5, 0.0, 1.0) * min(1.0, 2.0 * r);
-  if (cover <= 0.0) { discard; }
+  let cover = clamp(max(r, 0.5) - dist + 0.5, 0.0, 1.0);
+  let fade = min(1.0, 2.0 * r);
+  if (cover * fade <= 0.0) { discard; }
   // Screen t to the perspective-correct position along the segment.
   let s = (t / in.rw.w) / max((1.0 - t) / in.rw.z + t / in.rw.w, 1e-8);
   if (prim.params.z > 0.0) {
@@ -121,7 +129,7 @@ fn lc_halfWidth(w: f32) -> f32 {
     if (along - floor(along / period) * period > prim.params.z) { discard; }
   }
   let c = mix(in.ca, in.cb, s) * prim.color;
-  return lc_primOut(c.rgb, c.a, cover, mix(in.wa.xyz, in.wb.xyz, s));
+  return lc_primOut(c.rgb, c.a, cover, fade, mix(in.wa.xyz, in.wb.xyz, s));
 }
 `;
 
@@ -175,9 +183,8 @@ struct POut {
     cover = clamp((r - d) / soft + 0.5 / soft, 0.0, 1.0);
     cover = cover * cover * (3.0 - 2.0 * cover);
   }
-  cover = cover * in.radius.y;
-  if (cover <= 0.0) { discard; }
-  return lc_primOut(c.rgb, c.a, cover, in.world);
+  if (cover * in.radius.y <= 0.0) { discard; }
+  return lc_primOut(c.rgb, c.a, cover, in.radius.y, in.world);
 }
 `;
 
