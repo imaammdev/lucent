@@ -371,7 +371,7 @@ How the automatic weights work: every part is a bone running from its pivot to i
 - Animals (four legs, tails): legs hang straight down from the body, apart from each other; a tail is a chain of 3–4 hinged parts (each a child of the one before, about x to lift and y (`'turn'`) to wag), covered by one skin. The A-pose rule becomes: limbs must not touch each other or the body except where they join it.
 - Markings and clothing (a white muzzle, a chest patch, socks, a shirt and trousers): colour the skin's blob shapes (see blob colours above) with a white material, so they bend with the skin. Use rigid parts only for things with a different finish (eyes, buttons).
 - Blob positions in a part's shape are relative to that part's pivot, so subtract the pivot when you reuse model-frame coordinates: `const rel = (p: Vec3, pivot: Vec3): Vec3 => [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]]`.
-- Skins bend on the CPU each frame (about 3 ms per 20k-vertex skin, only while it moves): keep each skin under about 20k vertices (`blob` detail 0.01–0.015 for a 1.2 m character) and up to a handful of moving skinned characters per scene. Use rigid segments for crowds.
+- Skins (and glTF skins and morph targets) bend on the GPU, only on frames where the bones move: dozens of walking characters are fine (50 humanoids ≈ 20 ms of CPU per frame, mostly posing). Keep each skin under about 20k vertices (`blob` detail 0.01–0.015 for a 1.2 m character). `app.renderer.gpuSkinning = false` bends them on the CPU instead (several times slower).
 
 ## Animation (lucent3d)
 

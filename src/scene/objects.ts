@@ -5,6 +5,7 @@ import { Color, type ColorInput } from '../math/color.js';
 import { m4 } from '../math/mat4.js';
 import { quat, type Quat } from '../math/quat.js';
 import type { Vec3 } from '../math/vec3.js';
+import type { Skin } from './skin.js';
 
 export interface PointerHit {
   object: Mesh;
@@ -37,6 +38,9 @@ export class Mesh extends Node {
   /** Called by the renderer just before this mesh is drawn, after world matrices are updated (used by skins). */
   beforeRender: (() => void) | null = null;
 
+  /** Bones and/or morph targets that deform this mesh (set by `model()` skins and glTF skins). */
+  skin: Skin | null = null;
+
   constructor(public geometry: Geometry, public material: Material) {
     super();
   }
@@ -49,6 +53,7 @@ export class Mesh extends Node {
     super.dispose();
     (this.gpu as { buffer?: GPUBuffer } | null)?.buffer?.destroy();
     this.gpu = null;
+    this.skin?.dispose();
   }
 }
 

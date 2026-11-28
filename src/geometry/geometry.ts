@@ -14,7 +14,7 @@ export class Geometry {
   /** Bumped by `changed()`; the renderer re-uploads vertices when it moves on. */
   version = 0;
   /** @internal GPU resources, filled in by the renderer. */
-  gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice; version?: number } | null = null;
+  gpu: { vertex: GPUBuffer; index: GPUBuffer; format: GPUIndexFormat; device: GPUDevice; version?: number; storage?: boolean } | null = null;
 
   constructor(
     readonly positions: Float32Array,

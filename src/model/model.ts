@@ -9,7 +9,7 @@ import { quat, type Quat } from '../math/quat.js';
 import { v3, type Vec3 } from '../math/vec3.js';
 import { Group, type Node } from '../scene/node.js';
 import { Mesh } from '../scene/objects.js';
-import { skinVertices } from '../scene/skin.js';
+import { Skin } from '../scene/skin.js';
 import { surfaceCaster, sideRay } from '../geometry/hit.js';
 
 /** A material: a name from the blueprint's `materials`, a `looks` name ('chrome', 'gold'…), a hex colour, options, or a Material. */
@@ -506,23 +506,22 @@ function buildSkin(name: string, spec: SkinSpec, model: Model, jointNodes: Recor
   const mesh = new Mesh(geo, material);
   mesh.name = name;
   if (spec.castShadow !== undefined) mesh.castShadow = spec.castShadow;
-  // All bone matrices in one flat array (16 floats each), compared with last frame's to skip work when still.
-  const M = new Float32Array(bones.length * 16), last = new Float32Array(bones.length * 16).fill(NaN);
-  const tmp = m4.create(), cur = m4.create(), inv = m4.create();
-  mesh.beforeRender = () => {
-    m4.invert(inv, model.worldMatrix);
-    let moved = false;
-    for (let j = 0; j < bones.length; j++) {
-      m4.multiply(cur, inv, bones[j].node.worldMatrix);
-      m4.multiply(tmp, cur, bones[j].invBind);
-      for (let k = 0; k < 16; k++) {
-        const v = tmp[k];
-        if (last[j * 16 + k] !== v) { moved = true; last[j * 16 + k] = v; }
-        M[j * 16 + k] = v;
+  const cur = m4.create(), inv = m4.create();
+  const skin = new Skin({
+    geometry: geo, restPositions: src.positions, restNormals: src.normals,
+    jointCount: bones.length, joints: bi, weights: bw,
+    // Bone matrices in the model's frame (16 floats each); unchanged poses skip the work.
+    pose: (M) => {
+      m4.invert(inv, model.worldMatrix);
+      for (let j = 0; j < bones.length; j++) {
+        m4.multiply(cur, inv, bones[j].node.worldMatrix);
+        m4.multiply(M.subarray(j * 16, j * 16 + 16), cur, bones[j].invBind);
       }
-    }
-    if (moved) skinVertices(geo, src.positions, src.normals, bi, bw, M);
-  };
+      return true;
+    },
+  });
+  mesh.skin = skin;
+  mesh.beforeRender = () => skin.update();
   model.add(mesh);
   return mesh;
 }

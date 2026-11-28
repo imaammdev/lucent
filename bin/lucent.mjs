@@ -197,6 +197,7 @@ try {
           if (n.geometry) {
             meshes++;
             // The mesh's box from its vertices, with all 8 corners moved into world space.
+            n.skin?.syncCPU?.(); // skinned on the GPU: the CPU copy follows on request
             const p = n.geometry.positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
             if (n.count !== undefined && n.boundingSphere) {
               // Instanced: the box around all the copies, not the one shape at the origin.
@@ -312,6 +313,7 @@ async function inspectModels(page, o, report) {
       return o;
     };
     const box = (mesh, frameInv) => {
+      mesh.skin?.syncCPU?.();
       const w = frameInv ? mul(frameInv, mesh.worldMatrix) : mesh.worldMatrix, p = mesh.geometry.positions;
       const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) {
