@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lines, points, group } from '../src/dsl';
+import { lines, points, group, sprite, sprites, text } from '../src/dsl';
+import type { Text } from '../src/scene/text';
 import { OrthographicCamera, PerspectiveCamera, type Camera } from '../src/scene/objects';
 import { pickPrimitives } from '../src/scene/pick-primitives';
 import type { Node } from '../src/scene/node';
@@ -109,5 +110,54 @@ describe('pickPrimitives', () => {
     expect(pick(200, 160)[0]?.object).toBe(l); // 1 m up = 40 px at 10 m tall / 400 px
     expect(pick(200, 280)[0]?.object).toBe(p); // 2 m down = 80 px; 0.25 m radius = 10 px
     expect(pick(200, 296)).toHaveLength(0);
+  });
+});
+
+describe('pickPrimitives: sprites and text', () => {
+  // 1 m at the origin, 10 m away with fov 40 on a 400 px canvas
+  const PX = 200 / (10 * Math.tan((20 * Math.PI) / 180));
+
+  it('hits a sprite by its size and anchor', () => {
+    const s = sprite({ size: 1, center: [0.5, 0] }); // anchored at its bottom edge
+    const pick = setup(persp(), s);
+    expect(pick(200, 200 - 0.9 * PX)[0]?.object).toBe(s); // inside, near the top
+    expect(pick(200, 200 + 0.2 * PX)).toHaveLength(0); // below the anchor
+    expect(pick(200 + 0.6 * PX, 200 - 0.5 * PX)).toHaveLength(0); // right of it
+  });
+
+  it('follows screen rotation and per-sprite size and index', () => {
+    const s = sprites({ positions: [[-2, 0, 0], [2, 0, 0]], size: [2, 0.2], sizes: [1, 1], rotations: [0, Math.PI / 2] });
+    const pick = setup(persp(), s);
+    expect(pick(200 - 2 * PX + 0.9 * PX, 200)[0]?.instance).toBe(0); // wide sprite: far along x
+    expect(pick(200 + 2 * PX + 0.9 * PX, 200)).toHaveLength(0); // the rotated one is tall, not wide
+    expect(pick(200 + 2 * PX, 200 - 0.9 * PX)[0]?.instance).toBe(1);
+  });
+
+  it('uses pixel sizes when sizeAttenuation is off', () => {
+    const s = sprite({ size: 20, sizeAttenuation: false });
+    const pick = setup(persp(), s);
+    expect(pick(209, 200)).toHaveLength(1);
+    expect(pick(215, 200)).toHaveLength(0);
+  });
+
+  const fakeLayout = (t: Text) => { t.layout = { glyphs: [], lines: [], width: 4, height: 1, left: -2, bottom: -0.5 }; return t; };
+
+  it('hits camera-facing text by its laid-out block', () => {
+    const t = fakeLayout(text('Hello', { size: 0.5 })); // block 2 m × 0.5 m, centred
+    const pick = setup(persp(), t);
+    expect(pick(200 + 0.9 * PX, 200)[0]?.object).toBe(t);
+    expect(pick(200 + 1.3 * PX, 200)).toHaveLength(0);
+    expect(pick(200, 200 - 0.4 * PX)).toHaveLength(0);
+  });
+
+  it('hits flat text with a ray against its plane', () => {
+    const t = fakeLayout(text('EXIT', { size: 0.5, billboard: false, rotation: [0, Math.PI / 2, 0] }));
+    // Turned edge-on to the camera: nothing to hit.
+    expect(setup(persp(), t)(200, 200)).toHaveLength(0);
+    const facing = fakeLayout(text('EXIT', { size: 0.5, billboard: false, position: [0, 0, 2] }));
+    const hit = setup(persp(), facing)(200 + 0.5 * PX * 10 / 8, 200)[0];
+    expect(hit?.object).toBe(facing);
+    expect(hit.point[0]).toBeCloseTo(0.5, 3);
+    expect(hit.point[2]).toBeCloseTo(2, 5);
   });
 });

@@ -254,3 +254,75 @@ export class Points extends Primitive {
     return this;
   }
 }
+
+/** Floats per sprite in the GPU buffer: xyz, size multiplier, rgba, frame, rotation, 2 spare. */
+export const SPRITE_FLOATS = 12;
+
+export interface SpriteAttributes {
+  /** One colour per sprite (multiplied with the map and `color`). */
+  colors?: readonly ColorInput[] | null;
+  /** One size multiplier per sprite. */
+  sizes?: readonly number[] | null;
+  /** One sprite-sheet frame index per sprite (see `grid`). */
+  frames?: readonly number[] | null;
+  /** One extra screen-space rotation per sprite, radians. */
+  rotations?: readonly number[] | null;
+}
+
+/** Pack sprites as xyz + size multiplier + rgba + frame + rotation. Pure; used by `Sprites`. */
+export function buildSpriteData(positions: PointPositions, a: SpriteAttributes = {}): { data: Float32Array; count: number; vertices: Float32Array } {
+  const vertices = flattenPoints(positions, 'sprites positions');
+  const count = vertices.length / 3;
+  const rgba = a.colors ? flattenColors(a.colors, count, 'sprites colors') : null;
+  const per = (arr: readonly number[] | null | undefined, what: string) => {
+    if (arr && arr.length !== count) throw new Error(`[lucent] sprites ${what}: got ${arr.length} for ${count} sprites; give one per sprite`);
+    return arr ?? null;
+  };
+  const sizes = per(a.sizes, 'sizes'), frames = per(a.frames, 'frames'), rotations = per(a.rotations, 'rotations');
+  const data = new Float32Array(count * SPRITE_FLOATS);
+  for (let i = 0; i < count; i++) {
+    const o = i * SPRITE_FLOATS;
+    data[o] = vertices[i * 3]; data[o + 1] = vertices[i * 3 + 1]; data[o + 2] = vertices[i * 3 + 2];
+    data[o + 3] = sizes ? sizes[i] : 1;
+    for (let k = 0; k < 4; k++) data[o + 4 + k] = rgba ? rgba[i * 4 + k] : 1;
+    data[o + 8] = frames ? frames[i] : 0;
+    data[o + 9] = rotations ? rotations[i] : 0;
+  }
+  return { data, count, vertices };
+}
+
+/**
+ * Camera-facing textured quads (like three.js Sprite): they always face the camera and stay upright
+ * on screen. One or many in one draw call. Create with `sprite()` or `sprites()`.
+ */
+export class Sprites extends Primitive {
+  /** The image on each sprite (its alpha cuts the shape). Null: a plain rectangle in `color`. */
+  map: Texture | null = null;
+  /** Height (the width follows the image, or one frame of it), or `[width, height]`. Metres, or pixels when `sizeAttenuation` is off. */
+  size: number | [number, number] = 1;
+  /** Sprites further away look smaller (size in metres). Off: size in pixels. */
+  sizeAttenuation = true;
+  /** Which point of the sprite sits at its position: `[0.5, 0.5]` is the centre, `[0.5, 0]` the bottom middle. */
+  center: [number, number] = [0.5, 0.5];
+  /** Screen-space rotation in radians (counter-clockwise). */
+  angle = 0;
+  /** Discard pixels whose alpha is below this (0..1), for crisp cut-outs. */
+  alphaTest = 0;
+  /** Sprite sheet: the map holds `[columns, rows]` frames, numbered left to right, top to bottom. */
+  grid: [number, number] = [1, 1];
+
+  setSprites(positions: PointPositions, attributes?: SpriteAttributes): this {
+    const d = buildSpriteData(positions, attributes);
+    this.setData(d.data, d.count, d.vertices);
+    return this;
+  }
+
+  /** `[width, height]` of one sprite, before per-sprite size multipliers and the node's scale. */
+  dimensions(): [number, number] {
+    if (Array.isArray(this.size)) return [this.size[0], this.size[1]];
+    const h = this.size as number;
+    const m = this.map;
+    const aspect = m && m.width > 0 && m.height > 0 ? (m.width / Math.max(1, this.grid[0])) / (m.height / Math.max(1, this.grid[1])) : 1;
+    return [h * aspect, h];
+  }
+}

@@ -4,7 +4,8 @@ import { m4 } from '../math/mat4.js';
 import { v3, type Vec3 } from '../math/vec3.js';
 import type { Camera } from './objects.js';
 import type { Node } from './node.js';
-import { Lines, Points, Primitive, POINT_FLOATS, SEGMENT_FLOATS } from './primitives.js';
+import { Lines, Points, Primitive, Sprites, POINT_FLOATS, SEGMENT_FLOATS, SPRITE_FLOATS } from './primitives.js';
+import { Text } from './text.js';
 import { rayFromCamera } from './raycast.js';
 
 export interface PrimitiveHit {
@@ -37,6 +38,17 @@ function clip(m: ArrayLike<number>, x: number, y: number, z: number): [number, n
 const NEAR_W = 1e-5;
 
 /**
+ * Is the pointer inside a w × h screen rectangle (CSS px) placed at `at` with its `center` anchor (0..1, y up)
+ * there, rotated by `angle` (radians, counter-clockwise on screen)? `slop` pixels of leeway on every side.
+ */
+function hitsRect(at: [number, number], px: number, py: number, w: number, h: number, center: readonly [number, number], angle: number, slop: number): boolean {
+  const dx = px - at[0], dy = at[1] - py; // y up, like the shader's quad
+  const cs = Math.cos(-angle), sn = Math.sin(-angle);
+  const lx = dx * cs - dy * sn, ly = dx * sn + dy * cs;
+  return lx >= -center[0] * w - slop && lx <= (1 - center[0]) * w + slop && ly >= -center[1] * h - slop && ly <= (1 - center[1]) * h + slop;
+}
+
+/**
  * Lines and points under `root` drawn under a pixel, nearest first. `px`, `py` are in CSS pixels from the canvas's
  * top-left corner and `width`, `height` are the canvas size in CSS pixels; the camera's matrices must be current.
  */
@@ -54,7 +66,7 @@ export function pickPrimitives(root: Node, camera: Camera, px: number, py: numbe
 
   root.traverse((n) => {
     if (!n.visible) return false;
-    if (!(n instanceof Primitive) || n.count === 0 || (options.filter && !options.filter(n))) return;
+    if (!(n instanceof Primitive) || (n.count === 0 && !(n instanceof Text)) || (options.filter && !options.filter(n))) return;
     m4.multiply(mvp, camera.viewProjection, n.worldMatrix);
     const world = n.worldMatrix;
     const d = n.data;
@@ -87,6 +99,43 @@ export function pickPrimitives(root: Node, camera: Camera, px: number, py: numbe
         const t = ta + (tb - ta) * u;
         const local: Vec3 = [d[o] + (d[o + 4] - d[o]) * t, d[o + 1] + (d[o + 5] - d[o + 1]) * t, d[o + 2] + (d[o + 6] - d[o + 2]) * t];
         consider(m4.transformPoint(world, local), i);
+      }
+    } else if (n instanceof Sprites) {
+      const [sw, sh] = n.dimensions();
+      const sx = Math.hypot(world[0], world[1], world[2]), sy = Math.hypot(world[4], world[5], world[6]);
+      for (let i = 0; i < n.count; i++) {
+        const o = i * SPRITE_FLOATS;
+        const c = clip(mvp, d[o], d[o + 1], d[o + 2]);
+        if (c[3] < NEAR_W) continue;
+        // On-screen size: metres scaled by the node and projected, or CSS pixels.
+        const k = n.sizeAttenuation ? pxPerMetre / c[3] : 1;
+        const w = sw * d[o + 3] * (n.sizeAttenuation ? sx : 1) * k, h = sh * d[o + 3] * (n.sizeAttenuation ? sy : 1) * k;
+        if (hitsRect(toScreen(c), px, py, w, h, n.center, n.angle + d[o + 9], slop / 2)) {
+          consider(m4.transformPoint(world, [d[o], d[o + 1], d[o + 2]]), i);
+        }
+      }
+    } else if (n instanceof Text) {
+      const l = n.layout ?? (n.sync(), n.layout);
+      if (!l || !l.width) return;
+      // The text block in metres (or pixels), relative to the node's origin: anchor-relative em × size.
+      const left = l.left * n.size, bottom = l.bottom * n.size, w = l.width * n.size, h = l.height * n.size;
+      if (n.billboard) {
+        const c = clip(camera.viewProjection, world[12], world[13], world[14]);
+        if (c[3] < NEAR_W) return;
+        const k = n.sizeAttenuation ? pxPerMetre / c[3] : 1;
+        const sx = n.sizeAttenuation ? Math.hypot(world[0], world[1], world[2]) : 1, sy = n.sizeAttenuation ? Math.hypot(world[4], world[5], world[6]) : 1;
+        const bw = w * sx * k, bh = h * sy * k;
+        if (hitsRect(toScreen(c), px, py, bw, bh, [-left / w, -bottom / h], 0, slop / 2)) consider([world[12], world[13], world[14]], 0);
+      } else {
+        // Flat in the node's XY plane: intersect the pointer ray with it.
+        const inv = m4.invert(m4.create(), world);
+        if (!inv) return;
+        const o = m4.transformPoint(inv, ray.origin), dir = m4.transformDirection(inv, ray.direction);
+        if (Math.abs(dir[2]) < 1e-9) return;
+        const t = -o[2] / dir[2];
+        if (t < 0) return;
+        const x = o[0] + dir[0] * t, y = o[1] + dir[1] * t;
+        if (x >= left && x <= left + w && y >= bottom && y <= bottom + h) consider(m4.transformPoint(world, [x, y, 0]), 0);
       }
     } else if (n instanceof Points) {
       for (let i = 0; i < n.count; i++) {

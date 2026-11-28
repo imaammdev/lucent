@@ -48,6 +48,10 @@ export type { AOOptions } from './renderer/ao.js';
 export { lines, points, type LinesProps, type PointsProps, type DashOptions } from './dsl.js';
 export { Lines, Points, Primitive, type LinePoints, type PointPositions, type PrimitiveBlending } from './scene/primitives.js';
 export { wireframe, type WireframeOptions } from './geometry/wireframe.js';
+export { sprite, sprites, text, type SpriteProps, type SpritesProps, type TextProps, type TextOutline } from './dsl.js';
+export { Sprites, type SpriteAttributes } from './scene/primitives.js';
+export { Text } from './scene/text.js';
+export { layoutText, type TextAlign, type TextAnchor, type TextLayout, type LayoutOptions } from './text/layout.js';
 
 export const VERSION = '0.2.0';
 export { GltfClip, GltfMorph, type ClipPlayOptions, type GltfTrack, type GltfPath, type GltfInterpolation } from './loaders/gltf-anim.js';

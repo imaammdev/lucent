@@ -1,7 +1,7 @@
 // The option names each public call accepts. `keysOf<T>()` makes the compiler check every list against its type,
 // so adding an option to an interface without adding it here (or the reverse) fails the typecheck.
 import type { AppOptions, SunOptions } from './app.js';
-import type { AreaLightProps, DashOptions, InstancedProps, LinesProps, MeshProps, NodeProps, PointLightProps, PointsProps, SpotLightProps, SunProps } from './dsl.js';
+import type { AreaLightProps, DashOptions, InstancedProps, LinesProps, MeshProps, NodeProps, PointLightProps, PointsProps, SpotLightProps, SpriteProps, SpritesProps, SunProps, TextOutline, TextProps } from './dsl.js';
 import type { KeyframeOptions, TweenOptions } from './anim/keyframes.js';
 import type { MaterialOptions, StandardOptions } from './material/material.js';
 import type { PostOptions } from './renderer/post.js';
@@ -28,6 +28,10 @@ export const KEYS = {
   lines: optionSet('lines()', keysOf<LinesProps>()([...PRIMITIVE, 'points', 'segments', 'closed', 'colors', 'width', 'worldUnits', 'dashed'])),
   dashed: optionSet('lines() dashed', keysOf<DashOptions>()(['dash', 'gap', 'offset'])),
   points: optionSet('points()', keysOf<PointsProps>()([...PRIMITIVE, 'positions', 'colors', 'sizes', 'size', 'sizeAttenuation', 'softness', 'map'])),
+  sprite: optionSet('sprite()', keysOf<SpriteProps>()([...PRIMITIVE, 'map', 'size', 'sizeAttenuation', 'center', 'alphaTest', 'grid', 'frame'])),
+  sprites: optionSet('sprites()', keysOf<SpritesProps>()([...PRIMITIVE, 'map', 'size', 'sizeAttenuation', 'center', 'alphaTest', 'grid', 'positions', 'colors', 'sizes', 'frames', 'rotations'])),
+  text: optionSet('text()', keysOf<TextProps>()([...PRIMITIVE, 'size', 'font', 'weight', 'style', 'align', 'anchor', 'maxWidth', 'lineHeight', 'outline', 'billboard', 'sizeAttenuation'])),
+  textOutline: optionSet('text() outline', keysOf<TextOutline>()(['width', 'color', 'opacity'])),
   unlit: optionSet('unlit()', keysOf<MaterialOptions>()([...MATERIAL])),
   standard: optionSet('standard()', keysOf<StandardOptions>()([...MATERIAL, 'roughness', 'metalness', 'emissive', 'emissiveIntensity', 'clearcoat',
     'clearcoatRoughness', 'normalMap', 'normalScale', 'metalRoughnessMap', 'occlusionFromMetalRoughness', 'emissiveMap', 'envIntensity',
