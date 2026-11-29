@@ -48,6 +48,11 @@ The theme of this release: build more with less code, and let AI agents build wi
 
 - `lucent check`/`render` work on macOS out of the box (no forced Vulkan flags; finds installed Chrome) and serve the
   project's files, so scenes that load `/assets/…` work under check.
+- `lucent check` type-checks the scene (`scene.ts:5:16 tree() rotation: Type 'number[]' is not assignable to type 'number'`,
+  exit 1, still renders), warns about layout mistakes with the fix (floating, hanging over an edge, sunk, overlapping,
+  out of view, scene too small), and can click: `--click "x,y@t"`, `--hover`, `--click-all` (clicks every clickable
+  object and reports what changed, e.g. `scale 1 → 0`, `"Score: 0" → "Score: 1"`). Opt out per object with its name
+  (`'floating-lamp'`) or `userData.check`; `--no-types`, `--no-layout`.
 - `lucent check` names the objects with NaN transforms (`Group "tower" > Mesh "flag": position = [0,null,0]`).
 - `bench/`: an agent benchmark comparing Lucent with three.js on 20 tasks (tokens, cost, turns, code size,
   acceptance checks, a judge score).
