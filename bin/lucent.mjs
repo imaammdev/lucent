@@ -3,15 +3,20 @@
 //
 //   lucent check <scene.ts|scene.js> [--at 0,1,3] [--out lucent-check] [--size 1280x720] [--json]
 //
-// Renders the scene in headless Chrome (WebGPU) at each time, saves a screenshot per time and
-// reports errors, what was drawn, and frames that look empty. Exits 1 if anything is wrong.
+// Type-checks the scene, renders it in headless Chrome (WebGPU) at each time, saves a screenshot per
+// time and reports errors, what was drawn, frames that look empty, layout mistakes (floating, sunk,
+// overlapping or out-of-view objects) and, with --click/--click-all/--hover, what interaction does.
+// Exits 1 on errors (including type errors).
 // The scene is a module that calls createApp('#app') at the top level, or exports a default
 // function (el) => App. Its imports of 'lucent3d', 'lucent3d/shader' and 'lucent3d/kit' resolve
 // to this package.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { analyzeLayout, describeStateChange, describeTrack, formatTypeError, groupFindings, parseClickAll, parsePointerSpecs, parseTscOutput, specPixels } from './check-lib.mjs';
+import { installCheckHelpers } from './check-page.mjs';
 
 // Chrome flags that turn on WebGPU in headless mode. Vulkan is how Linux (and CI) gets a GPU; on macOS,
 // WebGPU runs on Metal and forcing Vulkan/ANGLE makes headless Chrome lose the device.
@@ -53,7 +58,9 @@ file renders the same film every time) and encodes an MP4 with ffmpeg.
 
 lucent check:
 
-Renders a scene headless at chosen times and reports problems.
+Type-checks the scene, renders it headless at chosen times and reports problems:
+errors, type errors, empty/black frames, and layout mistakes (objects floating
+above or sunk into what's under them, overlapping, out of view; scene too small).
 
 Options:
   --at <times>     Comma-separated seconds to render (default 0,1,3)
@@ -68,6 +75,14 @@ Options:
                    instead of jumping there (needed for physics and games)
   --keys <script>  Press input actions while playing: "up@0-2,jump@1.5"
                    holds up from 0 s to 2 s and taps jump at 1.5 s (implies --play)
+  --click <x,y@t>  Click at x,y (pixels, or 0..1 fractions of the view) at t seconds
+                   and report what changed (objects, page text). Repeat or join
+                   with ';'. Implies --play
+  --click-all[@t]  At t (default 1 s), click each object that has an onClick, one
+                   after another, and report what each click changed
+  --hover <x,y@t>  Move the pointer there at t and report what changed
+  --no-types       Skip the type check (TypeScript scenes are type-checked by default)
+  --no-layout      Skip the layout warnings
   --json           Print the report as JSON
   --chrome <path>  Chrome executable (or set CHROME). Needs WebGPU.
 
@@ -78,7 +93,7 @@ const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function parseArgs(argv) {
   const [cmd, file, ...rest] = argv;
-  const o = { cmd, file, audio: true, motionBlur: 1, shutter: 0.5, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], chrome: process.env.CHROME,
+  const o = { cmd, file, audio: true, motionBlur: 1, shutter: 0.5, at: [0, 1, 3], out: 'lucent-check', size: [1280, 720], json: false, model: false, play: false, keys: [], clicks: [], hovers: [], clickAll: null, types: true, layout: true, chrome: process.env.CHROME,
     output: 'lucent.mp4', duration: 5, fps: 30, start: 0, quality: 'high', ffmpeg: process.env.FFMPEG, sizeSet: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i], v = rest[i + 1];
@@ -96,6 +111,18 @@ function parseArgs(argv) {
     else if (a === '--ffmpeg') { o.ffmpeg = v; i++; }
     else if (a === '--chrome') { o.chrome = v; i++; }
     else if (a === '--json') o.json = true;
+    else if (a === '--no-types') o.types = false;
+    else if (a === '--no-layout') o.layout = false;
+    else if (a === '--click' || a === '--hover') {
+      try { o[a === '--click' ? 'clicks' : 'hovers'].push(...parsePointerSpecs(v ?? '', a)); } catch (e) { console.error(e.message); process.exit(2); }
+      o.play = true; i++;
+    }
+    else if (parseClickAll(a) !== null) {
+      // "--click-all@1.5", "--click-all=1.5", or "--click-all 1.5"
+      o.clickAll = parseClickAll(a);
+      if (a === '--click-all' && v !== undefined && /^[\d.]+$/.test(v)) { o.clickAll = Number(v); i++; }
+      o.play = true;
+    }
     else if (a === '--model') o.model = true;
     else if (a === '--play') o.play = true;
     else if (a === '--keys') {
@@ -130,9 +157,67 @@ function aliases() {
   ];
 }
 
+// Declarations for what Vite gives a scene beyond TypeScript's own (import.meta.env, asset imports).
+const TYPE_SHIM = `interface ImportMeta { readonly env: Record<string, any>; readonly hot?: any; glob(pattern: string | string[], options?: any): Record<string, any> }
+${['*?url', '*?raw', '*?inline', '*.glb', '*.gltf', '*.bin', '*.png', '*.jpg', '*.jpeg', '*.webp', '*.avif', '*.gif', '*.svg', '*.hdr', '*.exr', '*.ktx2', '*.mp3', '*.wav', '*.ogg', '*.mp4', '*.webm', '*.wgsl', '*.txt', '*.css']
+    .map((m) => `declare module '${m}' { const src: string; export default src }`).join('\n')}
+`;
+
+/** Where TypeScript's compiler is (the package's own dev dependency in a checkout, or the project's), or null. */
+function findTsc() {
+  for (const base of [pkgRoot, process.cwd()]) {
+    try { return join(dirname(createRequire(join(base, 'noop.js')).resolve('typescript/package.json')), 'bin', 'tsc'); } catch { /* not here */ }
+  }
+  return null;
+}
+
+/**
+ * Type-check the scene against Lucent's types: lucent3d, lucent3d/kit and lucent3d/shader map to this package
+ * (its TypeScript sources in a checkout, dist/*.d.ts when installed). Loose settings (no strict mode), so it
+ * reports wrong API use (a misspelled option, an array where a number goes), not style. Only errors in the
+ * scene's own files count.
+ */
+async function typecheck(scene) {
+  if (!/\.(ts|tsx|mts|cts)$/.test(scene)) return { checked: false, skipped: 'not a TypeScript file', errors: [] };
+  const tsc = findTsc();
+  if (!tsc) return { checked: false, skipped: 'typescript is not installed (npm i -D typescript to check types)', errors: [] };
+  const t0 = Date.now();
+  const dir = mkdtempSync(join(tmpdir(), 'lucent-types-'));
+  const pick = (src, dist) => (existsSync(join(pkgRoot, src)) ? join(pkgRoot, src) : join(pkgRoot, dist));
+  const roots = [pkgRoot, process.cwd(), dirname(scene)].map((b) => join(b, 'node_modules')).filter((d) => existsSync(join(d, '@webgpu', 'types')));
+  writeFileSync(join(dir, 'vite-shim.d.ts'), TYPE_SHIM);
+  writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      target: 'ESNext', module: 'ESNext', moduleResolution: 'Bundler', lib: ['ESNext', 'DOM', 'DOM.Iterable'], jsx: 'preserve',
+      strict: false, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, resolveJsonModule: true, allowJs: true, checkJs: false,
+      typeRoots: roots.slice(0, 1), types: roots.length ? ['@webgpu/types'] : [],
+      paths: { lucent3d: [pick('src/index.ts', 'dist/index.d.ts')], 'lucent3d/kit': [pick('src/kit/index.ts', 'dist/kit/index.d.ts')], 'lucent3d/shader': [pick('src/shader/index.ts', 'dist/shader/index.d.ts')] },
+    },
+    files: [scene, join(dir, 'vite-shim.d.ts')],
+  }));
+  const { execFile } = await import('node:child_process');
+  const out = await new Promise((res) => execFile(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json'), '--pretty', 'false'], { cwd: process.cwd(), timeout: 90000, maxBuffer: 1 << 26 },
+    (err, stdout, stderr) => res({ err, text: `${stdout}${stderr}` })));
+  rmSync(dir, { recursive: true, force: true });
+  const ms = Date.now() - t0;
+  const libDirs = [join(pkgRoot, 'src') + sep, join(pkgRoot, 'dist') + sep, dir + sep];
+  const mine = parseTscOutput(out.text).filter((e) => {
+    if (!e.file) return false;
+    const abs = resolve(process.cwd(), e.file);
+    return !libDirs.some((d) => abs.startsWith(d)) && !abs.includes(`${sep}node_modules${sep}`);
+  });
+  if (out.err && out.err.killed) return { checked: false, skipped: 'the type check timed out', ms, errors: [] };
+  const sources = {};
+  for (const e of mine) if (!(e.file in sources)) { try { sources[e.file] = readFileSync(resolve(process.cwd(), e.file), 'utf8'); } catch { sources[e.file] = ''; } }
+  const rel = (f) => relative(process.cwd(), resolve(process.cwd(), f)) || f;
+  return { checked: true, ms, errors: mine.map((e) => ({ ...e, file: rel(e.file), text: formatTypeError(e, sources, rel) })) };
+}
+
 async function check(o) {
   const scene = resolve(o.file);
   if (!existsSync(scene)) { console.error(`No such file: ${o.file}`); process.exit(2); }
+  // Type-check while the browser starts and renders; the result joins the report at the end.
+  const typesP = o.types ? typecheck(scene).catch((e) => ({ checked: false, skipped: `the type check failed to run: ${e.message}`, errors: [] })) : null;
   const { createServer } = await load('vite');
   const { chromium } = await load('playwright');
 
@@ -142,6 +227,8 @@ async function check(o) {
 <body><div id="app"></div><script type="module">
 window.__lucentHoldTime = ${o.play || o.cmd === 'render' ? 'true' : 'false'};
 const state = (window.__lucentCheck = { ready: false, error: null });
+// The library instance the scene uses, for the checker's measurements (bounds, raycasts, class checks).
+try { window.__lucentLib = await import('lucent3d'); } catch { window.__lucentLib = null; }
 try {
   const mod = await import(${JSON.stringify('/@fs' + scene)});
   if (typeof mod.default === 'function') await mod.default(document.getElementById('app'));
@@ -232,28 +319,34 @@ try {
       mkdirSync(o.out, { recursive: true });
       if (o.play) o.at = [...o.at].sort((a, b) => a - b);
       if (o.keys.length && !(await page.evaluate(() => (window.__lucentInputs || []).length))) report.errors.push('--keys needs the scene to create input(app); none was found.');
-      for (const t of o.at) {
-        try {
-          if (o.play) {
-            // Play forward in 1/60 s steps, pressing scripted actions on the way (physics can't jump in time).
-            await page.evaluate(async ({ t, keys }) => {
-              const app = window.__lucentApps[0], inp = (window.__lucentInputs || [])[0];
-              const state = (window.__lcKeys ??= keys.map((k) => ({ ...k, on: false })));
-              while (app.time.value < t - 1e-6) {
-                const now = app.time.value;
-                if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
-                app.step(1 / 60);
-              }
-              if (app.time.value === 0) app.seek(0);   // nothing stepped yet: draw frame 0 with the scene in it
-              await app.renderer.device.queue.onSubmittedWorkDone();
-            }, { t, keys: o.keys });
-          } else await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t);
-        } catch (e) {
-          report.errors.push(`Rendering t=${t}s threw: ${String(e.message || e).replace(/^page\.evaluate: /, '')}`);
-          continue;
+      // Play forward in 1/60 s steps to t, pressing scripted actions on the way (physics can't jump in time).
+      const advance = (t) => page.evaluate(async ({ t, keys }) => {
+        const app = window.__lucentApps[0], inp = (window.__lucentInputs || [])[0];
+        const state = (window.__lcKeys ??= keys.map((k) => ({ ...k, on: false })));
+        while (app.time.value < t - 1e-6) {
+          const now = app.time.value;
+          if (inp) for (const k of state) { const on = now >= k.a - 1e-6 && now < k.b - 1e-6; if (on !== k.on) { inp.set(k.action, on); k.on = on; } }
+          app.step(1 / 60);
         }
+        if (app.time.value === 0) app.seek(0);   // nothing stepped yet: draw frame 0 with the scene in it
+        await app.renderer.device.queue.onSubmittedWorkDone();
+      }, { t, keys: o.keys });
+      const renderErr = (t, e) => report.errors.push(`Rendering t=${t}s threw: ${String(e.message || e).replace(/^page\.evaluate: /, '')}`);
+      // Layout snapshots (at each frame, plus probes a little apart that show what moves).
+      const tiny = new Set(), snaps = [];
+      let helpers = await page.evaluate(installCheckHelpers).then(() => page.evaluate(() => !!window.__lucentLib), () => false);
+      if (!helpers && (o.layout || o.clicks.length || o.hovers.length || o.clickAll !== null)) report.warnings.push('The layout and click checks could not run (the lucent3d module did not load in the page).');
+      const snap = async (probe) => {
+        if (!o.layout || !helpers) return;
+        try {
+          const s = await page.evaluate((rays) => window.__lcCheck.snapshot(rays), !probe);
+          if (probe) s.probe = true;
+          snaps.push(s);
+        } catch (e) { report.warnings.push(`The layout check failed: ${String(e.message || e).split('\n')[0]}`); helpers = false; }
+      };
+      const captureFrame = async (t, name = `frame-${t}s.png`) => {
         await page.waitForTimeout(50);
-        const file = join(o.out, `frame-${t}s.png`);
+        const file = join(o.out, name);
         const png = await page.screenshot({ path: file });
         // Average brightness, to catch black or blown-out frames.
         const stats = await page.evaluate(async (b64) => {
@@ -292,7 +385,7 @@ try {
         report.frames.push(frame);
         if (!finite(cam.position) || !finite(cam.target) || !finite([cam.fov])) {
           report.errors.push(`At ${t}s the camera has invalid numbers: position ${JSON.stringify(cam.position)}, target ${JSON.stringify(cam.target)}, fov ${cam.fov}. Something animating the camera returns NaN or undefined.`);
-          continue;
+          return;
         }
         if (!Number.isFinite(info.coverage)) {
           // Name the culprits: nodes whose own position/rotation/scale aren't finite numbers, with their path.
@@ -311,12 +404,34 @@ try {
             return out.slice(0, 5);
           });
           report.errors.push(`At ${t}s some object has an invalid position, rotation or scale (NaN)${bad.length ? `:\n    ${bad.join('\n    ')}\n  Each must be numbers: position/rotation [x, y, z] (rotation in radians), scale a number or [x, y, z].` : '. Something animating a position, rotation or scale returns NaN or undefined.'}`);
-          continue;
+          return;
         }
         if (report.scene_info.meshes && !info.meshesInView) report.errors.push(`Nothing is in view at ${t}s: the camera at ${JSON.stringify(cam.position.map((v) => +v.toFixed(2)))} looking at ${JSON.stringify(cam.target.map((v) => +v.toFixed(2)))} sees none of the meshes (they span ${JSON.stringify(report.scene_info.bounds)}).`);
-        else if (info.meshesInView && info.coverage < 0.004) report.warnings.push(`At ${t}s the objects in view are tiny (about ${(info.coverage * 100).toFixed(2)}% of the frame). Move the camera closer or make them bigger.`);
+        else if (info.meshesInView && info.coverage < 0.004) tiny.add(t), report.warnings.push(`At ${t}s the objects in view are tiny (about ${(info.coverage * 100).toFixed(2)}% of the frame). Move the camera closer or make them bigger.`);
         else if (stats.brightness < 0.03) report.warnings.push(`Frame at ${t}s is almost black. Check lights, the environment, or that objects are in view.`);
         else if (stats.brightness > 0.97) report.warnings.push(`Frame at ${t}s is almost white: overexposed or the camera is inside something.`);
+        await snap(false);
+      };
+      if (o.play) await playTimeline({ page, o, report, advance, captureFrame, snap, renderErr, helpers });
+      else {
+        for (const t of o.at) {
+          try { await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), t); } catch (e) { renderErr(t, e); continue; }
+          await captureFrame(t);
+          // Probes 0.3 s before and after: what moves between them is animated, not misplaced.
+          if (o.layout && helpers) {
+            for (const p of [t - 0.3, t + 0.3]) if (p >= 0) { await page.evaluate((p) => window.__lucentApps[0].seek(p), p); await snap(true); }
+          }
+        }
+        // Back to the last time (the model views below are posed as at the last --at time).
+        if (o.layout && helpers && o.at.length) await page.evaluate((t) => Promise.all(window.__lucentApps.map((a) => a.renderAt(t))), o.at[o.at.length - 1]).catch(() => {});
+      }
+      if (o.layout && snaps.length) {
+        if (process.env.LUCENT_CHECK_DUMP) writeFileSync(join(o.out, 'layout-snapshots.json'), JSON.stringify(snaps));
+        let findings = [];
+        try { findings = analyzeLayout(snaps).filter((f) => !(f.kind === 'small' && tiny.has(f.time))); } catch (e) { report.warnings.push(`The layout check failed: ${e.message}`); }
+        report.layout = findings;
+        report.warnings.push(...groupFindings(findings, 8));
+        if (findings.some((f) => f.kind === 'floating')) report.warnings.push("Meant to hover, fly or hang? Say so in its name ('floating-lamp', 'flying-bird'), or set node.userData.check = 'float' (false skips all layout checks for it).");
       }
       if (o.model) await inspectModels(page, o, report);
     }
@@ -325,8 +440,127 @@ try {
     await server.close();
     rmSync(root, { recursive: true, force: true });
   }
+  if (typesP) {
+    report.types = await typesP;
+    // Type errors are real bugs: they fail the check (the scene still rendered, so the screenshots are there too).
+    const errs = report.types.errors;
+    report.errors.unshift(...errs.slice(0, 10).map((e) => e.text), ...(errs.length > 10 ? [`…and ${errs.length - 10} more type errors.`] : []));
+  }
   report.ok = report.errors.length === 0 && !report.warnings.some((w) => /almost black/.test(w));
   return report;
+}
+
+/**
+ * --play: run the clock forward through everything in time order: frames (screenshots), layout probes, and
+ * pointer events (--click, --hover, --click-all). After each click it watches the clicked object and the rest of
+ * the scene and page for a moment and reports what changed.
+ */
+async function playTimeline({ page, o, report, advance, captureFrame, snap, renderErr, helpers }) {
+  const WATCH = 0.6, SAMPLE = 0.05, NEXT = 0.75;
+  const queue = [];
+  for (const t of o.at) {
+    queue.push({ t, kind: 'frame', order: 1 });
+    // Probes a little before and after each frame: what moves between them is animated, not misplaced.
+    if (o.layout && t >= 0.3) queue.push({ t: t - 0.3, kind: 'probe', order: 0 });
+    if (o.layout) queue.push({ t: t + 0.3, kind: 'probe', order: 0 });
+  }
+  const pointer = (kind, t, spec, target) => {
+    const obs = { kind, t, spec, targetId: target?.id ?? null, label: target?.label ?? null, pre: null, samples: [] };
+    if (t >= 0.1) queue.push({ t: t - 0.1, kind: 'pre', order: 2, obs });
+    queue.push({ t, kind: 'pointer', order: 3, obs });
+  };
+  const pointers = o.clicks.length || o.hovers.length || o.clickAll !== null;
+  if (pointers && !helpers) report.warnings.push('Clicks and hovers were skipped: the checker could not reach the scene.');
+  if (helpers) {
+    for (const c of o.clicks) pointer('click', c.t, c, null);
+    for (const h of o.hovers) pointer('hover', h.t, h, null);
+    if (o.clickAll !== null) queue.push({ t: o.clickAll, kind: 'click-all', order: 3 });
+  }
+  report.interactions = [];
+  const state = () => page.evaluate(() => window.__lcCheck.state());
+  const track = (id) => page.evaluate((id) => window.__lcCheck.track(id), id);
+  const T = (t) => `${+t.toFixed(2)}s`;
+  const same = (a, b) => !a || !b || a.every((v, k) => Math.abs(v - b[k]) < 1e-3);
+
+  const start = async (obs) => {
+    let x, y;
+    if (obs.spec) [x, y] = specPixels(obs.spec, o.size[0], o.size[1]);
+    else {
+      const p = await page.evaluate((id) => window.__lcCheck.clickPoint(id), obs.targetId);
+      if (p.error) {
+        const text = `click-all: can't click ${obs.label} at ${T(obs.t)}: ${p.error}`;
+        report.interactions.push({ kind: 'click', time: obs.t, target: obs.label, error: p.error, text });
+        report.warnings.push(`${text}.`);
+        return;
+      }
+      ({ x, y } = p);
+    }
+    obs.x = x; obs.y = y;
+    obs.hit = await page.evaluate(([x, y]) => window.__lcCheck.whatIsAt(x, y), [x, y]);
+    obs.trackId = obs.hit.id ?? obs.targetId;
+    obs.before = await state();
+    if (obs.trackId) obs.samples.push(await track(obs.trackId));
+    if (obs.kind === 'click') await page.mouse.click(x, y);
+    else await page.mouse.move(x, y);
+    const n = Math.round(WATCH / SAMPLE);
+    for (let k = 1; k <= n; k++) if (obs.trackId || k === n) queue.push({ t: obs.t + k * SAMPLE, kind: 'sample', order: 4, obs, last: k === n });
+  };
+
+  const finish = async (obs) => {
+    const after = await state();
+    const nodeId = obs.trackId ? String(obs.trackId).split(':')[0] : null;
+    // What was already moving just before the pointer event is animated: its motion isn't the click's doing.
+    const still = obs.pre ? new Set(Object.keys(obs.before.nodes).filter((id) => obs.pre.nodes[id] && same(obs.pre.nodes[id].position, obs.before.nodes[id].position) && same(obs.pre.nodes[id].scale, obs.before.nodes[id].scale))) : null;
+    const animated = !!(still && nodeId && !String(obs.trackId).includes(':') && !still.has(nodeId));
+    const changes = [...describeTrack(obs.samples, { animated }), ...describeStateChange(obs.before, after, { still, exclude: nodeId, max: 4 })];
+    const who = obs.kind === 'hover' ? obs.hit.label ?? obs.hit.under : obs.hit.label;
+    const at = `(${Math.round(obs.x)}, ${Math.round(obs.y)})`;
+    let head;
+    if (!obs.spec) head = `click ${obs.label}${obs.hit.id && obs.hit.id !== obs.targetId ? ` (hit ${obs.hit.label} instead)` : ''}`;
+    else if (obs.kind === 'click') head = `click ${at}${who ? ` on ${who}` : `: nothing clickable there${obs.hit.under ? ` (${obs.hit.under} is under it, without onClick)` : ''}`}`;
+    else head = `hover ${at}${who ? ` over ${who}` : ''}`;
+    const text = `${head} at ${T(obs.t)} → ${changes.length ? changes.join(', ') : `nothing changed within ${WATCH} s`}`;
+    report.interactions.push({ kind: obs.kind, time: obs.t, x: Math.round(obs.x), y: Math.round(obs.y), target: who ?? null, changes, text });
+    if (!changes.length && (obs.hit.id || !obs.spec)) report.warnings.push(`Clicking ${who ?? obs.label} at ${T(obs.t)} changed nothing visible (no object moved, scaled, appeared or disappeared and no page text changed within ${WATCH} s). Check its onClick.`);
+  };
+
+  while (queue.length) {
+    queue.sort((a, b) => a.t - b.t || a.order - b.order);
+    const e = queue.shift();
+    try { await advance(e.t); } catch (err) { renderErr(e.t, err); if (e.kind === 'frame') continue; }
+    try {
+      if (e.kind === 'frame') await captureFrame(e.t);
+      else if (e.kind === 'probe') await snap(true);
+      else if (e.kind === 'pre') e.obs.pre = await state();
+      else if (e.kind === 'pointer') {
+        // One pointer event at a time: whatever the previous one is still watching ends here, so its report
+        // doesn't pick up this one's effects.
+        for (const q of queue.filter((q) => q.kind === 'sample' && q.obs !== e.obs)) {
+          queue.splice(queue.indexOf(q), 1);
+          if (q.last) await finish(q.obs);
+        }
+        await start(e.obs);
+      }
+      else if (e.kind === 'sample') {
+        if (e.obs.trackId) e.obs.samples.push(await track(e.obs.trackId));
+        if (e.last) await finish(e.obs);
+      } else if (e.kind === 'click-all') {
+        const targets = await page.evaluate(() => window.__lcCheck.clickables(24));
+        const text = targets.length ? `click-all at ${T(e.t)}: ${targets.length} clickable object${targets.length > 1 ? 's' : ''}, clicked one by one ${NEXT} s apart` : `click-all at ${T(e.t)}: nothing in the scene has an onClick`;
+        report.interactions.push({ kind: 'click-all', time: e.t, targets: targets.length, text });
+        if (!targets.length) report.warnings.push(`--click-all: nothing in the scene has an onClick at ${T(e.t)}.`);
+        targets.forEach((tg, i) => pointer('click', e.t + 0.1 + i * NEXT, null, tg));
+      }
+    } catch (err) {
+      report.errors.push(`At ${T(e.t)} the ${e.kind === 'frame' || e.kind === 'probe' ? 'frame' : 'pointer'} check threw: ${String(err.message || err).replace(/^page\.evaluate: /, '').split('\n')[0]}`);
+    }
+  }
+  if (report.interactions.some((x) => x.kind !== 'click-all' && !x.error)) {
+    const file = join(o.out, 'after-clicks.png');
+    await page.waitForTimeout(50);
+    await page.screenshot({ path: file });
+    report.afterInteraction = file;
+  }
 }
 
 /** Views, joint limits and a parts report for the models (or, without models, all meshes) in the scene. */
@@ -533,6 +767,9 @@ function print(r) {
   console.log(`${r.ok ? 'OK' : 'PROBLEMS'}  ${r.scene}`);
   for (const e of r.errors) console.log(`  error: ${e.split('\n').slice(0, 6).join('\n         ')}`);
   for (const w of r.warnings) console.log(`  warning: ${w}`);
+  for (const x of r.interactions ?? []) console.log(`  ${x.text}`);
+  if (r.afterInteraction) console.log(`  after the clicks: ${r.afterInteraction}`);
+  if (r.types) console.log(`  types: ${r.types.checked ? `${r.types.errors.length ? `${r.types.errors.length} error${r.types.errors.length > 1 ? 's' : ''}` : 'OK'} (${(r.types.ms / 1000).toFixed(1)} s)` : `not checked: ${r.types.skipped}`}`);
   if (r.scene_info) {
     const s = r.scene_info;
     console.log(`  scene: ${s.meshes} meshes, ${s.lights} lights${s.bounds ? `, bounds ${JSON.stringify(s.bounds.min)} to ${JSON.stringify(s.bounds.max)}` : ''}`);

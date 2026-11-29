@@ -18,7 +18,7 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 - `screens.md`: `app.renderTarget` (TV screens, cameras) and `app.mirror`. `highlight.md`: selection/hover outlines.
 - `layout.md`: `onGround`, `onTopOf`, `nextTo`, `row`/`grid`/`ring`/`stack`, `bounds`, camera `'auto'`/`fit`.
 - `recipes.md`: particles, car + chase camera, turntable, click-to-collect, pop-in titles.
-- `check.md`: all `lucent check` options (`--play`, `--keys`, `--model`).
+- `check.md`: all `lucent check` options (`--play`, `--keys`, `--click-all`, `--model`).
 
 ## Rules that avoid most mistakes
 
@@ -32,7 +32,7 @@ This file is the core. Topic files have the details. They are in `node_modules/l
 - Colors: CSS hex `'#ff2e88'`, `hsl(h, s, l)` (the function from `lucent3d`, all three 0..1), or `Color`.
 - Don't add lights for a basic scene: the environment and its sun already light it. Add `pointLight`/`spotLight`/`areaLight` for effect.
 - If you drive the camera yourself (`animate(app.camera, …)` or a rig), pass `controls: false`.
-- After writing a scene, run `npx lucent check scene.ts --at 0,2,5` and open the screenshots. "OK" means it rendered, not that it looks right.
+- After writing a scene, run `npx lucent check scene.ts --at 0,2,5` and open the screenshots. "OK" means it rendered, not that it looks right. Fix its type errors and layout warnings (floating, sunk, overlapping); for click games add `--click-all` (clicks every `onClick` object, reports what changed).
 
 ## Minimal scene
 

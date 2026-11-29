@@ -338,6 +338,7 @@ export function treeGeometry(o: TreeOptions = {}): { wood: Geometry; leaves: Geo
 export function tree(o: TreeOptions = {}): Group {
   checkTurn('tree()', o.rotation);
   const g = treeGeometry(o), grp = new Group();
+  grp.userData.kit = 'tree';
   grp.add(instanced({ geometry: g.wood, material: barkMaterial(g.birch), count: 1, each: () => ({}) }));
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
   if (o.position) setPosition(grp, o.position);
@@ -402,6 +403,7 @@ function checkTurn(what: string, rotation: unknown) {
 export function plant(o: PlantOptions = {}): Group {
   checkTurn('plant()', o.rotation);
   const g = plantGeometry(o), grp = new Group();
+  grp.userData.kit = 'plant';
   grp.add(instanced({ geometry: g.leaves, material: leafMaterial(g.card), count: 1, each: () => ({}) }));
   if (o.position) setPosition(grp, o.position);
   if (o.rotation) grp.rotation = [0, o.rotation, 0];
@@ -446,6 +448,7 @@ export function forest(o: ForestOptions = {}): Group {
   const r = rng(o.seed ?? 1), kinds = o.kinds?.length ? o.kinds : (['tall'] as TreeKind[]);
   const spots = scatter(o, o.count ?? 80, o.spacing ?? 2.5, r);
   const grp = new Group(), VARIANTS = 3;
+  grp.userData.kit = 'forest';
   kinds.forEach((kind, ki) => {
     const [h0, h1] = o.height ?? HEIGHTS[kind], ref = (h0 + h1) / 2;
     for (let v = 0; v < VARIANTS; v++) {
@@ -472,6 +475,7 @@ export function undergrowth(o: UndergrowthOptions = {}): Group {
   const spots = scatter(o, o.count ?? 200, 0.25, r);
   const [s0, s1] = o.size ?? [0.4, 1.1], ref = (s0 + s1) / 2;
   const grp = new Group(), VARIANTS = 3, unique = [...new Set(kinds)];
+  grp.userData.kit = 'undergrowth';
   const byKind = new Map<PlantKind, [number, number][]>(unique.map((k) => [k, []]));
   for (const p of spots) byKind.get(r.pick(kinds))!.push(p);
   for (const kind of unique) for (let v = 0; v < VARIANTS; v++) {

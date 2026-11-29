@@ -47,6 +47,7 @@ for (let i = 0; i < 8; i++) {
   app.add(orb)
 }
 ```
+Test it without writing test code: `npx lucent check scene.ts --click-all` clicks each orb and prints what changed (`scale 1 → 0 over 0.25s, div "Score: 0" → "Score: 1"`).
 
 Title objects popping in one after another:
 ```ts

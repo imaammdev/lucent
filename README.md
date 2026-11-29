@@ -56,7 +56,8 @@ standard({
 Point your agent at [`llms.txt`](https://lucent.youget.ai/llms.txt): a ~2k-token core (rules, the most-used calls, and which topic file in `docs/` to read for what). Agents read topics only when they need them, which cut agent cost by about 40% in our benchmark versus one big guide (still available as `llms-full.txt`). Then let it check its own work:
 
 ```sh
-npx lucent check scene.ts --at 0,2,5   # renders headless, saves screenshots, reports errors and empty or black frames
+npx lucent check scene.ts --at 0,2,5   # type-checks, renders headless, saves screenshots, reports errors, empty or black frames,
+                                       # and layout mistakes (floating, sunk, overlapping, out of view); --click-all tests clicks
 ```
 
 ## Video

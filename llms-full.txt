@@ -686,6 +686,7 @@ for (let i = 0; i < 8; i++) {
   app.add(orb)
 }
 ```
+Test it without writing test code: `npx lucent check scene.ts --click-all` clicks each orb and prints what changed (`scale 1 → 0 over 0.25s, div "Score: 0" → "Score: 1"`).
 
 Title objects popping in one after another:
 ```ts
@@ -710,16 +711,32 @@ app.add(mesh({ geometry: box(1.6, 0.9, 0.01), material: unlit({ map: tv.texture 
 
 ## Check your scene
 
-`npx lucent check scene.ts --at 0,2,5 [--out dir] [--size 1280x720] [--model] [--json]` renders the scene in headless Chrome at each time, saves `frame-<t>s.png` screenshots, and reports errors, scene bounds versus the camera, how much of the frame the objects cover, and frames that are black or blown out. It exits 1 on errors (including invalid camera numbers) or when nothing is in view. Each run overwrites its folder: pass `--out pass2` (etc.) to keep earlier screenshots for comparison. For a close-up, temporarily change the scene's camera and check again.
+`npx lucent check scene.ts --at 0,2,5 [--out dir] [--size 1280x720] [--model] [--json]` type-checks the scene, renders it in headless Chrome at each time, saves `frame-<t>s.png` screenshots, and reports errors, type errors, layout mistakes, scene bounds versus the camera, how much of the frame the objects cover, and frames that are black or blown out. It exits 1 on errors (including type errors and invalid camera numbers) or when nothing is in view. Each run overwrites its folder: pass `--out pass2` (etc.) to keep earlier screenshots for comparison. For a close-up, temporarily change the scene's camera and check again. "OK" means it rendered without problems, not that it looks good: always open the screenshots.
+
+Type check: a `.ts` scene is checked against Lucent's types first (in parallel with rendering, about half a second), and each error is one line with the call and option it is about: `scene.ts:12:5 tree() rotation: Type 'number[]' is not assignable to type 'number'.` Fix these first: they are real bugs. The scene still renders, so you get the screenshots too. `--no-types` skips it.
+
+Layout warnings (warnings, not errors: they are heuristics) name each object (its `name`, else its type, parent and position) and say how to fix it:
+- floating: `Group "bench" floats 0.31 m above Mesh "island": use position: onTopOf(island) or lower it 0.31 m`, or it hangs over the edge of what it stands on.
+- sunk: more than 40% of its height below the ground (or entirely under it).
+- overlap: two solid objects passing into each other (`Group "chair" and Group "desk" overlap (80% of "chair" is inside "desk")`).
+- out of view: a named object outside the camera's view; or the whole scene spanning under 40% of the picture at every `--at` time (use `camera: 'auto'` or `app.fit`).
+Repeats are grouped ("And 12 more like it"). Not judged as floating: anything that moves between the checked times (bobbing, flying, popping in), glowing things, lights, particles, text and flat cards, things with `onClick`, things placed with `onTopOf`/`nextTo`/`onGround`, and names that say so (words like `floating`, `flying`, `hanging`, `cloud`, `bird`, `lamp`, `lantern`, `sign`, `coin`, `orb`). Not judged as sunk: wide flat slabs (floors, islands, roads, water), plants and trees, and names like `rock`, `stone`, `post`, `fence`, `road`. Not judged as overlapping: slabs, plants and trees, glass, glowing things, low flat things on each other (stepping stones), and thin plates set into a surface (a door in a wall). If an object really belongs in the air, say so in its `name` (`'floating-lamp'`), or set `node.userData.check = 'float'` (`ref: (n) => (n.userData.check = 'float')`); `userData.check = false` leaves it (and its children) out of all layout checks. `--no-layout` turns them off.
 
 Games and physics: `--at` normally jumps straight to each time, which physics can't do. Use `--play` to run the scene forward frame by frame, and `--keys` to press actions on the way (it needs `input(app)` in the scene):
-`npx lucent check game.ts --at 0,2,4 --keys "up@0-2,left@2-4,jump@2.5"` holds `up` from 0 to 2 s, `left` from 2 to 4 s and taps `jump` at 2.5 s, then screenshots at 0, 2 and 4 s. Use it to watch the player move, collect, jump and get hit, without changing the game's code. "OK" means it rendered without problems, not that it looks good: always open the screenshots. It can't click or press keys, so test interaction logic by reading your code carefully.
+`npx lucent check game.ts --at 0,2,4 --keys "up@0-2,left@2-4,jump@2.5"` holds `up` from 0 to 2 s, `left` from 2 to 4 s and taps `jump` at 2.5 s, then screenshots at 0, 2 and 4 s. Use it to watch the player move, collect, jump and get hit, without changing the game's code.
+
+Clicks and hovers (imply `--play`; no test code needed in the scene):
+- `--click-all` (or `--click-all@2` for 2 s; default 1 s) clicks every object that has an `onClick`, one after another 0.75 s apart, at a point where a click really lands on it, and reports what each click changed:
+  `click Mesh "coin 3" at 1.85s → scale 1 → 0 over 0.25s, #hud "Score: 1" → "Score: 2"`. A click that changes nothing (no object moved, scaled, appeared or disappeared, no page or 3D text changed within 0.6 s) is a warning; so is a target that can't be clicked (hidden, out of view, or behind another clickable). After the clicks it saves `after-clicks.png` (check the "You win!" screen there).
+- `--click "640,360@1.5"` clicks at a point (pixels, or `0.5,0.5@1.5` as fractions of the view) and reports what it hit and what changed; repeat the flag or join points with `;`. `--hover "x,y@t"` moves the pointer there (for `onPointerEnter`/`onPointerLeave`).
 
 With `--model` it also inspects the object (every `model()` in the scene, or all meshes if there are none), posed as at the last `--at` time:
 - `views.png`: front, left side, back, top and two three-quarter views, framed on the object. Use it to judge shape and proportions: does it look like the real thing from every side?
 - `joints.png`: each joint at its min and max. Look for parts passing through each other or the floor.
 - A parts report: the model's overall size and each part's size and centre in metres (compare with the real object), each joint's range and value, and warnings for parts below the floor or floating (touching nothing).
-Views and sizes are in the model's own frame (front = its +z), even if it is moving or banked in the scene. Everything is posed as at the last `--at` time; each joint sheet then moves just that joint to its min and max, so pick a calm moment of your animation (or a time before it starts) as the last `--at`. The joint sheets (`joints-1.png`, …) frame each joint on the parts it moves and look along its axis, so small parts like flaps and fingers show clearly. Model one part at a time and run it after each few parts; it is much easier to fix proportions early. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
+Views and sizes are in the model's own frame (front = its +z), even if it is moving or banked in the scene. Everything is posed as at the last `--at` time; each joint sheet then moves just that joint to its min and max, so pick a calm moment of your animation (or a time before it starts) as the last `--at`. The joint sheets (`joints-1.png`, …) frame each joint on the parts it moves and look along its axis, so small parts like flaps and fingers show clearly. Model one part at a time and run it after each few parts; it is much easier to fix proportions early.
+
+`--json` prints everything as JSON: `errors`, `warnings`, `types` (`{ checked, ms, errors: [{ file, line, column, code, message, text }] }`), `layout` (`[{ kind: 'floating' | 'overhang' | 'sunk' | 'buried' | 'overlap' | 'offscreen' | 'small', time, id, label, message, fix, … }]`), `interactions` (`[{ kind: 'click' | 'hover' | 'click-all', time, x, y, target, changes, text }]`), `frames`, `scene_info`. The scene file calls `createApp('#app')` at the top level, or exports `default async (el) => app`. Open the screenshots and look at them before you call the work done.
 
 ## More
 
